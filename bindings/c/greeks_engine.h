@@ -186,6 +186,35 @@ typedef struct GreeksSviParamsC {
     uint8_t _pad[6];
 } GreeksSviParamsC;
 
+#define GREEKS_INVALID_HANDLE UINT32_MAX
+#define GREEKS_ERR_ENTITLEMENT_DENIED (-4)
+
+/* Seat tiers & capability bitflags (mirrors schemas/platform-entitlements.v1.json). */
+#define GREEKS_TIER_DMA_BASIC 0
+#define GREEKS_TIER_ELECTRONIC_COB 1
+#define GREEKS_TIER_FLOOR_INSTITUTIONAL 2
+#define GREEKS_TIER_CUSTOM 3
+
+#define GREEKS_CAP_BSM_EUROPEAN       (1u << 0)
+#define GREEKS_CAP_AMERICAN_TREES     (1u << 1)
+#define GREEKS_CAP_FIRST_ORDER        (1u << 2)
+#define GREEKS_CAP_HIGHER_ORDER       (1u << 3)
+#define GREEKS_CAP_IV_SOLVER          (1u << 4)
+#define GREEKS_CAP_SVI_SURFACE        (1u << 5)
+#define GREEKS_CAP_HISTORICAL_VOL     (1u << 6)
+#define GREEKS_CAP_SCENARIO_MATRIX    (1u << 7)
+#define GREEKS_CAP_STREAMING_BOOK     (1u << 8)
+#define GREEKS_CAP_CURVES_DIVIDENDS   (1u << 9)
+#define GREEKS_CAP_PAYOFF_INTEROP     (1u << 10)
+#define GREEKS_CAP_ALL                0xFFFFFFFFu
+
+typedef struct GreeksEntitlementPolicyC {
+    uint32_t capability_mask;
+    uint16_t max_legs;
+    uint8_t tier;
+    uint8_t _pad0;
+} GreeksEntitlementPolicyC;
+
 /** Opaque handle for stateful streaming ChainBook. */
 typedef struct GreeksChainBookHandle GreeksChainBookHandle;
 
@@ -208,12 +237,26 @@ GREEKS_STATIC_ASSERT(sizeof(GreeksOutputC) == 128, "GreeksOutputC must be 128 by
 GREEKS_STATIC_ASSERT(sizeof(GreeksMarketTickC) == 56, "GreeksMarketTickC must be 56 bytes");
 GREEKS_STATIC_ASSERT(sizeof(GreeksTickEventC) == 160, "GreeksTickEventC must be 160 bytes");
 GREEKS_STATIC_ASSERT(sizeof(GreeksSviParamsC) == 64, "GreeksSviParamsC must be 64 bytes");
+GREEKS_STATIC_ASSERT(sizeof(GreeksEntitlementPolicyC) == 8, "GreeksEntitlementPolicyC must be 8 bytes");
 
 #undef GREEKS_STATIC_ASSERT
 
 /* --------------------------------------------------------------------------
  * Stateless Evaluation, IV Solver, and SVI Calibration
  * -------------------------------------------------------------------------- */
+
+/** Returns default seat entitlement policy preset (0=DMA Basic, 1=Electronic COB, 2=Floor). */
+GreeksEntitlementPolicyC greeks_policy_preset(uint8_t tier);
+
+/** Evaluates a single quote under an OMS RBAC entitlement policy (returns -4 on denial). */
+int32_t greeks_compute_single_with_policy(
+    const GreeksOptionQuoteC *quote,
+    const GreeksEngineSettingsC *settings,
+    const GreeksDiscreteDividendC *divs,
+    size_t div_count,
+    const GreeksEntitlementPolicyC *policy,
+    GreeksOutputC *out
+);
 
 /** Evaluates a single option quote against flat rate & engine settings. Returns 0 on success. */
 int32_t greeks_compute_single(

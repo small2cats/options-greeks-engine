@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/small2cats/options-payoff-studio/schemas/platform-entitlements.v1.json",
+  "title": "PlatformEntitlementsV1",
+  "description": "Shared institutional OMS/EMS seat entitlement policy governing isolated capabilities, max leg limits, and RBAC permission gating across Options Payoff Studio and Options Greeks Engine.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "tier",
+    "maxLegs",
+    "payoffCapabilities",
+    "greeksCapabilities"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "seatId": {
+      "type": "string"
+    },
+    "tier": {
+      "type": "string",
+      "enum": ["dma_basic", "electronic_cob", "floor_institutional", "custom"]
+    },
+    "maxLegs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10000
+    },
+    "payoffMask": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "greeksMask": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "payoffCapabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "expiration_sweep",
+          "breakevens_extrema",
+          "chart_geometry",
+          "pre_expiry_tn",
+          "multi_expiry",
+          "greeks_first_order",
+          "greeks_higher_order",
+          "probability_var",
+          "margin_reg_t",
+          "margin_portfolio_tims",
+          "venue_routing",
+          "floor_par_qoo",
+          "box_financing",
+          "what_if_overlay",
+          "negative_spot_domain",
+          "interop_bridge"
+        ]
+      }
+    },
+    "greeksCapabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "bsm_european",
+          "american_trees",
+          "first_order_greeks",
+          "higher_order_greeks",
+          "iv_solver",
+          "svi_surface",
+          "historical_vol",
+          "scenario_matrix",
+          "streaming_chain_book",
+          "curves_dividends",
+          "payoff_interop"
+        ]
+      }
+    }
+  }
+}

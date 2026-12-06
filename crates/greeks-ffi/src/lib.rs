@@ -1,3 +1,4 @@
+use greeks_core::entitlements::{GreeksEntitlementPolicy, GreeksSeatTier, compute_with_policy};
 use greeks_core::iv::{IvResult, solve_american_iv, solve_european_iv};
 use greeks_core::models::{
     DayCountConvention, DiscreteDividend, FullGreeks, GreeksOutput, ImpliedVolMode, OptionQuote,
@@ -706,6 +707,87 @@ pub unsafe extern "C" fn greeks_chain_book_ingest_batch(
             }
         }
         written as i32
+    }))
+    .unwrap_or(-2)
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GreeksEntitlementPolicyC {
+    pub capability_mask: u32,
+    pub max_legs: u16,
+    pub tier: u8,
+    pub _pad0: u8,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn greeks_policy_preset(tier: u8) -> GreeksEntitlementPolicyC {
+    let pol = match tier {
+        0 => GreeksEntitlementPolicy::dma_basic(),
+        1 => GreeksEntitlementPolicy::electronic_cob(),
+        _ => GreeksEntitlementPolicy::floor_institutional(),
+    };
+    GreeksEntitlementPolicyC {
+        capability_mask: pol.greeks_mask,
+        max_legs: match tier {
+            0 => 4,
+            1 => 16,
+            _ => 1000,
+        },
+        tier: pol.tier as u8,
+        _pad0: 0,
+    }
+}
+
+/// Evaluates a single option quote under an OMS RBAC entitlement policy (returns -4 on denial).
+/// # Safety
+/// `quote`, `settings`, `out`, and optional `divs`/`policy` pointers must be valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn greeks_compute_single_with_policy(
+    quote: *const GreeksOptionQuoteC,
+    settings: *const GreeksEngineSettingsC,
+    divs: *const DiscreteDividend,
+    div_count: usize,
+    policy: *const GreeksEntitlementPolicyC,
+    out: *mut GreeksOutputC,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if quote.is_null() || settings.is_null() || out.is_null() || (div_count > 0 && divs.is_null()) {
+            return -1;
+        }
+        let q_c = unsafe { &*quote };
+        let s_c = unsafe { &*settings };
+        let div_slice = if div_count == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(divs, div_count) }
+        };
+        let pol = if policy.is_null() {
+            GreeksEntitlementPolicy::floor_institutional()
+        } else {
+            let pc = unsafe { *policy };
+            GreeksEntitlementPolicy {
+                tier: match pc.tier {
+                    0 => GreeksSeatTier::DmaBasic,
+                    1 => GreeksSeatTier::ElectronicCob,
+                    2 => GreeksSeatTier::FloorInstitutional,
+                    _ => GreeksSeatTier::Custom,
+                },
+                greeks_mask: pc.capability_mask,
+                greeks_capabilities: Vec::new(),
+            }
+        };
+
+        let cfg = build_config(s_c, div_slice);
+        let q = quote_from_c(q_c);
+        let rp = FlatRateProvider::new(s_c.risk_free_rate);
+        match compute_with_policy(&q, &cfg, &rp, None, &pol) {
+            Ok(res) => {
+                unsafe { *out = to_c_output(res) };
+                0
+            }
+            Err(_) => -4,
+        }
     }))
     .unwrap_or(-2)
 }

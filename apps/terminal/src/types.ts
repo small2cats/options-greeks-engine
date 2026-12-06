@@ -7,6 +7,14 @@ export type ImpliedVolMode = 0 | 1 | 2; // 0=Precise, 1=LegacyGridDisplayOnly, 2
 export type MarkPricePolicy = 0 | 1 | 2 | 3; // 0=Mid, 1=Microprice, 2=WeightedMid, 3=Last
 
 export type ViewId = 'chain' | 'surface' | 'scenario' | 'curves' | 'inspector';
+export type WidgetId = 'chain' | 'surface' | 'scenario' | 'curves' | 'inspector';
+export type SeatTier = 'dma_basic' | 'electronic_cob' | 'floor_institutional' | 'custom';
+
+export interface GreeksEntitlementPolicy {
+  tier: SeatTier;
+  greeksMask: number;
+  maxLegs?: number;
+}
 
 export interface RatePoint {
   tenor_years: number;

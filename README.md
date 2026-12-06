@@ -26,6 +26,7 @@ Designed from the perspective of a **Product Owner (Institutional Trading Platfo
 - **Eliminating silent edge-case bugs**: Explicit 8-state `ResultStatus` reporting (`AtExpiryPinned`, `ZeroVolatilityDeterministic`, `FallbackToHistorical`, `ArbitrageViolation`, etc.) rather than silent `NaN` masking or unflagged fallback substitutions.
 - **No artificial feed or UI throttling**: `ChainBook` processes bursty L1 option and underlying ticks synchronously on integer `ContractId` / `UnderlyingId` handles with zero heap churn.
 - **Deterministic parity across every surface**: Desktop OMS (C#/.NET 8), native feed handlers (C/C++), Python research, browser/OpenFin terminals (WASM), CLI pipes, and REST/WebSocket IPC all execute the exact same `greeks-core` IEEE-754 arithmetic.
+- **À la carte isolation & shared OMS RBAC (`v1.0.2`)**: Every analytic (`POST /api/v1/iv`, `POST /api/v1/hv`, `solve_iv_isolated_json`, `compute_hv_isolated_json`, `?widget=<id>&embed=1`) works standalone in isolation, enforces institutional seat entitlements via `schemas/platform-entitlements.v1.json` (`X-Entitlement-Tier`, `X-Entitlement-Mask`, `greeks_compute_single_with_policy`), and pairs 1-click live with **[options-payoff-studio](https://github.com/small2cats/options-payoff-studio)** over `BroadcastChannel` and `payoff-studio-interop.v1.json`.
 - **Legacy reconciliation without production compromise**: Isolates coarse `8.75%` binomial IV quantization and `35.05%` fallback floors observed in legacy institutional OMS/EMS workstations behind explicit `ImpliedVolMode` flags while keeping `Precise` continuous solving as the default.
 
 ---
@@ -168,7 +169,8 @@ cat ticks.ndjson | cargo run --release -p greeks-cli -- stream --mark-policy mic
 ```bash
 cargo run --release -p greeks-server -- --bind 127.0.0.1:8787
 # OpenAPI 3.1 spec:   GET  http://127.0.0.1:8787/api/v1/openapi.json
-# Single/Chain/SVI:   POST /api/v1/price, /api/v1/chain, /api/v1/svi-fit, /api/v1/export/payoff-studio
+# Core & Isolated API: POST /api/v1/{price,chain,iv,hv,svi-fit,export/payoff-studio}
+# RBAC headers:       X-Entitlement-Tier (dma_basic | electronic_cob | floor_institutional), X-Entitlement-Mask
 # Streaming IPC:      WS   ws://127.0.0.1:8787/ws/v1/stream (JSON commands or 56B/160B binary frames)
 ```
 

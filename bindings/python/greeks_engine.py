@@ -282,6 +282,15 @@ class GreeksSviParamsC(ctypes.Structure):
     ]
 
 
+class GreeksEntitlementPolicyC(ctypes.Structure):
+    _fields_ = [
+        ("capability_mask", ctypes.c_uint32),
+        ("max_legs", ctypes.c_uint16),
+        ("tier", ctypes.c_uint8),
+        ("_pad0", ctypes.c_uint8),
+    ]
+
+
 def _default_lib_filename() -> str:
     if sys.platform == "win32":
         return "greeks_ffi.dll"
@@ -426,6 +435,19 @@ def _configure_library(lib: ctypes.CDLL) -> ctypes.CDLL:
     ]
     lib.greeks_chain_book_ingest_batch.restype = ctypes.c_int32
 
+    lib.greeks_policy_preset.argtypes = [ctypes.c_uint8]
+    lib.greeks_policy_preset.restype = GreeksEntitlementPolicyC
+
+    lib.greeks_compute_single_with_policy.argtypes = [
+        ctypes.POINTER(GreeksOptionQuoteC),
+        ctypes.POINTER(GreeksEngineSettingsC),
+        ctypes.POINTER(GreeksDiscreteDividendC),
+        ctypes.c_size_t,
+        ctypes.POINTER(GreeksEntitlementPolicyC),
+        ctypes.POINTER(GreeksOutputC),
+    ]
+    lib.greeks_compute_single_with_policy.restype = ctypes.c_int32
+
     return lib
 
 
@@ -474,6 +496,31 @@ def compute_single(
     if rc != 0:
         raise RuntimeError(f"greeks_compute_single failed with code {rc}")
     return out
+
+
+def policy_preset(tier: int) -> GreeksEntitlementPolicyC:
+    lib = load_library()
+    return lib.greeks_policy_preset(int(tier))
+
+
+def compute_single_with_policy(
+    quote: GreeksOptionQuoteC,
+    settings: GreeksEngineSettingsC,
+    policy: GreeksEntitlementPolicyC,
+    dividends: Sequence[GreeksDiscreteDividendC] | ctypes.Array = (),
+) -> tuple[int, GreeksOutputC]:
+    lib = load_library()
+    div_arr, div_count = _to_c_array(dividends, GreeksDiscreteDividendC)
+    out = GreeksOutputC()
+    rc = lib.greeks_compute_single_with_policy(
+        ctypes.byref(quote),
+        ctypes.byref(settings),
+        div_arr,
+        div_count,
+        ctypes.byref(policy),
+        ctypes.byref(out),
+    )
+    return rc, out
 
 
 def compute_chain(

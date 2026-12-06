@@ -8,8 +8,10 @@ import {
   Flame,
   Gauge,
   Layers,
+  Lock,
   Play,
   Plus,
+  Send,
   Square,
   Trash2,
   Upload,
@@ -73,6 +75,9 @@ export const OptionChainDesk: React.FC<{
   onClearLegs: () => void;
   onImportContracts: (contracts: ChainContractInput[]) => void;
   onFetchLiveQuote: (provider: 'finnhub' | 'polygon', apiKey: string) => Promise<void>;
+  higherOrderAllowed?: boolean;
+  interopAllowed?: boolean;
+  onSendToPayoff?: () => void;
 }> = ({
   symbol,
   spot,
@@ -95,8 +100,12 @@ export const OptionChainDesk: React.FC<{
   onClearLegs,
   onImportContracts,
   onFetchLiveQuote,
+  higherOrderAllowed = true,
+  interopAllowed = true,
+  onSendToPayoff,
 }) => {
   const [showHigherOrder, setShowHigherOrder] = useState(true);
+  const displayHigherOrder = higherOrderAllowed && showHigherOrder;
   const [showExportModal, setShowExportModal] = useState(false);
   const [feedProvider, setFeedProvider] = useState<'finnhub' | 'polygon'>('finnhub');
   const [apiKey, setApiKey] = useState(() => localStorage.getItem('oge_market_api_key') ?? '');
@@ -243,14 +252,20 @@ export const OptionChainDesk: React.FC<{
           </select>
 
           <button
+            disabled={!higherOrderAllowed}
             onClick={() => setShowHigherOrder((v) => !v)}
-            className={`rounded border px-2 py-1 text-xs ${
-              showHigherOrder
+            className={`flex items-center gap-1 rounded border px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-45 ${
+              displayHigherOrder
                 ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300'
                 : 'border-[#24324D] bg-[#0A0F1C] text-slate-400'
             }`}
           >
-            {showHigherOrder ? '2nd/3rd Greeks: ON' : '2nd/3rd Greeks: OFF'}
+            {!higherOrderAllowed && <Lock className="h-3 w-3 text-amber-400" />}
+            {!higherOrderAllowed
+              ? '2nd/3rd Greeks: LOCKED'
+              : displayHigherOrder
+                ? '2nd/3rd Greeks: ON'
+                : '2nd/3rd Greeks: OFF'}
           </button>
 
           <label className="flex cursor-pointer items-center gap-1 rounded border border-[#24324D] bg-[#0A0F1C] px-2 py-1 text-xs text-slate-300 hover:border-cyan-500/40">
@@ -325,13 +340,13 @@ export const OptionChainDesk: React.FC<{
         <table className="w-full border-collapse text-right text-[11px] mono">
           <thead>
             <tr className="border-b border-[#1C263B] bg-[#0A0F1C] text-[10px] tracking-wider text-slate-400 uppercase">
-              <th className="px-2 py-2 text-left" colSpan={showHigherOrder ? 10 : 7}>
+              <th className="px-2 py-2 text-left" colSpan={displayHigherOrder ? 10 : 7}>
                 <span className="text-emerald-400">Calls ({activeExpiry})</span>
               </th>
               <th className="border-x border-[#1C263B] bg-[#11192B] px-3 py-2 text-center text-cyan-300">
                 Strike
               </th>
-              <th className="px-2 py-2 text-right" colSpan={showHigherOrder ? 10 : 7}>
+              <th className="px-2 py-2 text-right" colSpan={displayHigherOrder ? 10 : 7}>
                 <span className="text-rose-400">Puts ({activeExpiry})</span>
               </th>
             </tr>
@@ -343,7 +358,7 @@ export const OptionChainDesk: React.FC<{
               <th className="px-1.5 py-1.5">Δ</th>
               <th className="px-1.5 py-1.5">Γ</th>
               <th className="px-1.5 py-1.5">Θ/d</th>
-              {showHigherOrder && (
+              {displayHigherOrder && (
                 <>
                   <th className="px-1.5 py-1.5">Vega</th>
                   <th className="px-1.5 py-1.5 text-amber-300/90">Vanna</th>
@@ -353,7 +368,7 @@ export const OptionChainDesk: React.FC<{
               <th className="border-x border-[#1C263B] bg-[#11192B] px-3 py-1.5 text-center text-slate-200">
                 K
               </th>
-              {showHigherOrder && (
+              {displayHigherOrder && (
                 <>
                   <th className="px-1.5 py-1.5 text-amber-300/90">Charm</th>
                   <th className="px-1.5 py-1.5 text-amber-300/90">Vanna</th>
@@ -419,7 +434,7 @@ export const OptionChainDesk: React.FC<{
                   <td className={`px-1.5 py-1 text-rose-400 ${callItm ? 'bg-emerald-950/20' : ''}`}>
                     {call ? fmt(call.greeks.theta, 3) : '—'}
                   </td>
-                  {showHigherOrder && (
+                  {displayHigherOrder && (
                     <>
                       <td className={`px-1.5 py-1 text-slate-300 ${callItm ? 'bg-emerald-950/20' : ''}`}>
                         {call ? fmt(call.greeks.vega, 3) : '—'}
@@ -439,7 +454,7 @@ export const OptionChainDesk: React.FC<{
                   </td>
 
                   {/* PUT SIDE */}
-                  {showHigherOrder && (
+                  {displayHigherOrder && (
                     <>
                       <td className={`px-1.5 py-1 text-amber-300/80 ${putItm ? 'bg-rose-950/20' : ''}`}>
                         {put ? fmt(put.greeks.charm, 4) : '—'}
@@ -523,8 +538,18 @@ export const OptionChainDesk: React.FC<{
               Clear
             </button>
             <button
+              disabled={!interopAllowed}
+              onClick={onSendToPayoff}
+              className="flex items-center gap-1.5 rounded bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/50 hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+              title="Broadcast strategy live to Options Payoff Studio"
+            >
+              <Send className="h-3.5 w-3.5" />
+              Send &rarr; Payoff Studio
+            </button>
+            <button
+              disabled={!interopAllowed}
               onClick={() => setShowExportModal(true)}
-              className="flex items-center gap-1.5 rounded bg-cyan-500/20 px-2.5 py-1 text-xs font-medium text-cyan-300 ring-1 ring-cyan-500/50 hover:bg-cyan-500/30"
+              className="flex items-center gap-1.5 rounded bg-cyan-500/20 px-2.5 py-1 text-xs font-medium text-cyan-300 ring-1 ring-cyan-500/50 hover:bg-cyan-500/30 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <FileCode2 className="h-3.5 w-3.5" />
               Export Payoff Studio JSON

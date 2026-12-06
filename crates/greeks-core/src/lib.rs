@@ -1,4 +1,5 @@
 pub mod engine;
+pub mod entitlements;
 pub mod hv;
 pub mod iv;
 pub mod models;
@@ -12,6 +13,10 @@ pub use engine::{
     ConvergenceSample, EngineConfig, PayoffStudioGreeks, PayoffStudioInteropPayload,
     PayoffStudioLeg, ScenarioCell, StrategyLegSpec, compute, compute_chain,
     compute_convergence_profile, compute_scenario_grid, price_raw,
+};
+pub use entitlements::{
+    EntitlementError, GreeksEntitlementPolicy, GreeksSeatTier, compute_chain_with_policy,
+    compute_with_policy, greeks_cap,
 };
 pub use hv::{HvError, OhlcBar, TRADING_DAYS_PER_YEAR, close_to_close, garman_klass, parkinson, yang_zhang};
 pub use iv::{

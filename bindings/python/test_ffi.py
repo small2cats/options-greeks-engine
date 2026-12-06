@@ -11,6 +11,7 @@ from greeks_engine import (
     DayCountConvention,
     GreeksDiscreteDividendC,
     GreeksEngineSettingsC,
+    GreeksEntitlementPolicyC,
     GreeksMarketTickC,
     GreeksOptionQuoteC,
     GreeksOutputC,
@@ -26,7 +27,9 @@ from greeks_engine import (
     VolatilitySource,
     compute_chain,
     compute_single,
+    compute_single_with_policy,
     fit_svi,
+    policy_preset,
     solve_iv,
 )
 
@@ -40,7 +43,8 @@ def test_abi_struct_sizes() -> None:
     assert ctypes.sizeof(GreeksRatePointC) == 16
     assert ctypes.sizeof(GreeksDiscreteDividendC) == 16
     assert ctypes.sizeof(GreeksSviParamsC) == 64
-    print("[PASS] C ABI struct sizes verified (56, 40, 128, 56, 160, 16, 16, 64 bytes)")
+    assert ctypes.sizeof(GreeksEntitlementPolicyC) == 8
+    print("[PASS] C ABI struct sizes verified (56, 40, 128, 56, 160, 16, 16, 64, 8 bytes)")
 
 
 def test_hull_example() -> None:
@@ -292,12 +296,57 @@ def test_chain_book_100k_tick_burst() -> None:
         )
 
 
+def test_entitlement_rbac_policy() -> None:
+    dma = policy_preset(0)
+    cob = policy_preset(1)
+    q = GreeksOptionQuoteC(
+        spot=500.0,
+        strike=505.0,
+        time_to_expiry_years=30.0 / 365.0,
+        market_price=8.45,
+        bid=8.40,
+        ask=8.50,
+        right=OptionRight.CALL,
+    )
+    bsm_cfg = GreeksEngineSettingsC(
+        risk_free_rate=0.045,
+        dividend_yield=0.01,
+        historical_volatility=0.20,
+        override_volatility=-1.0,
+        tree_steps=101,
+        model=PricingModel.BLACK_SCHOLES_MERTON,
+        vol_source=VolatilitySource.IMPLIED,
+        implied_vol_mode=0,
+        day_count=DayCountConvention.ACT365,
+    )
+    rc, out_dma = compute_single_with_policy(q, bsm_cfg, dma)
+    assert rc == 0 and math.isfinite(out_dma.delta) and math.isnan(out_dma.vanna)
+
+    lr_cfg = GreeksEngineSettingsC(
+        risk_free_rate=0.045,
+        dividend_yield=0.01,
+        historical_volatility=0.20,
+        override_volatility=-1.0,
+        tree_steps=101,
+        model=PricingModel.LEISEN_REIMER,
+        vol_source=VolatilitySource.IMPLIED,
+        implied_vol_mode=0,
+        day_count=DayCountConvention.ACT365,
+    )
+    rc_denied, _ = compute_single_with_policy(q, lr_cfg, dma)
+    assert rc_denied == -4
+    rc_cob, out_cob = compute_single_with_policy(q, lr_cfg, cob)
+    assert rc_cob == 0 and math.isfinite(out_cob.vanna)
+    print("[PASS] OMS RBAC entitlement gating verified (DMA Basic -4 on Trees, masks 2nd/3rd Greeks)")
+
+
 def main() -> None:
     test_abi_struct_sizes()
     test_hull_example()
     test_500_contract_batch_with_curve_and_dividends()
     test_svi_smile_fit()
     test_chain_book_100k_tick_burst()
+    test_entitlement_rbac_policy()
     print("ALL PYTHON FFI TESTS PASSED")
 
 

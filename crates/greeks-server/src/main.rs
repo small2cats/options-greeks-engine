@@ -1,12 +1,18 @@
 use axum::{
     Json, Router,
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use clap::Parser;
 use futures_util::StreamExt;
+use greeks_core::entitlements::{
+    EntitlementError, GreeksEntitlementPolicy, GreeksSeatTier, compute_chain_with_policy,
+    compute_with_policy, greeks_cap,
+};
+use greeks_core::hv::{OhlcBar, TRADING_DAYS_PER_YEAR, close_to_close, garman_klass, parkinson, yang_zhang};
+use greeks_core::iv::{solve_american_iv, solve_european_iv};
 use greeks_core::models::{
     DayCountConvention, DiscreteDividend, FullGreeks, GreeksOutput, OptionQuote, OptionRight,
     PricingModel, ResultStatus,
@@ -20,7 +26,7 @@ use greeks_core::streaming::{
 };
 use greeks_core::{
     EngineConfig, PayoffStudioGreeks, PayoffStudioInteropPayload, PayoffStudioLeg, SviFitReport,
-    compute, compute_chain, fit_svi_slice,
+    compute, fit_svi_slice,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -48,16 +54,71 @@ struct HealthResponse {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ErrorBody {
     error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    required_capability: Option<String>,
 }
 
 fn bad_request(msg: impl Into<String>) -> Response {
     (
         StatusCode::BAD_REQUEST,
-        Json(ErrorBody { error: msg.into() }),
+        Json(ErrorBody {
+            error: msg.into(),
+            required_capability: None,
+        }),
     )
         .into_response()
+}
+
+fn entitlement_forbidden(err: EntitlementError) -> Response {
+    match err {
+        EntitlementError::Denied { capability, detail } => (
+            StatusCode::FORBIDDEN,
+            Json(ErrorBody {
+                error: detail,
+                required_capability: Some(capability),
+            }),
+        )
+            .into_response(),
+    }
+}
+
+fn policy_from_headers(headers: &HeaderMap) -> GreeksEntitlementPolicy {
+    let tier = headers
+        .get("x-entitlement-tier")
+        .and_then(|v| v.to_str().ok())
+        .and_then(GreeksSeatTier::from_str_loose)
+        .unwrap_or(GreeksSeatTier::FloorInstitutional);
+    let mut pol = GreeksEntitlementPolicy::from_tier(tier);
+
+    if let Some(mask_str) = headers.get("x-entitlement-mask").and_then(|v| v.to_str().ok()) {
+        let parsed = if let Some(hex) = mask_str.strip_prefix("0x") {
+            u32::from_str_radix(hex, 16).ok()
+        } else {
+            mask_str.parse::<u32>().ok()
+        };
+        if let Some(m) = parsed {
+            pol.tier = GreeksSeatTier::Custom;
+            pol.greeks_mask = m;
+            pol.greeks_capabilities = greeks_cap::names_from_mask(m);
+        }
+    }
+
+    if let Some(caps_str) = headers.get("x-entitlement-caps").and_then(|v| v.to_str().ok()) {
+        let list: Vec<String> = caps_str
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !list.is_empty() {
+            pol.tier = GreeksSeatTier::Custom;
+            pol.greeks_mask = greeks_cap::mask_from_names(&list);
+            pol.greeks_capabilities = list;
+        }
+    }
+    pol
 }
 
 #[derive(Deserialize)]
@@ -139,7 +200,8 @@ async fn health() -> Json<HealthResponse> {
     })
 }
 
-async fn price_handler(Json(req): Json<PriceRequest>) -> Response {
+async fn price_handler(headers: HeaderMap, Json(req): Json<PriceRequest>) -> Response {
+    let policy = policy_from_headers(&headers);
     let (quote, config_opt, rate, rate_curve, divs_opt, interp) = match req {
         PriceRequest::Wrapped {
             quote,
@@ -175,8 +237,10 @@ async fn price_handler(Json(req): Json<PriceRequest>) -> Response {
         Err(msg) => return bad_request(msg),
     };
 
-    let output: GreeksOutput = compute(&quote, &config, provider.as_ref(), None);
-    Json(output).into_response()
+    match compute_with_policy(&quote, &config, provider.as_ref(), None, &policy) {
+        Ok(output) => Json(output).into_response(),
+        Err(e) => entitlement_forbidden(e),
+    }
 }
 
 #[derive(Deserialize)]
@@ -201,7 +265,8 @@ struct ChainResponse {
     elapsed_us: u64,
 }
 
-async fn chain_handler(Json(req): Json<ChainRequest>) -> Response {
+async fn chain_handler(headers: HeaderMap, Json(req): Json<ChainRequest>) -> Response {
+    let policy = policy_from_headers(&headers);
     let mut config = req.config.unwrap_or_default();
     if let Some(divs) = req.discrete_dividends {
         config.discrete_dividends = divs
@@ -219,10 +284,13 @@ async fn chain_handler(Json(req): Json<ChainRequest>) -> Response {
     };
 
     let t0 = Instant::now();
-    let outputs = compute_chain(&req.quotes, &config, provider.as_ref());
-    let elapsed_us = t0.elapsed().as_micros() as u64;
-
-    Json(ChainResponse { outputs, elapsed_us }).into_response()
+    match compute_chain_with_policy(&req.quotes, &config, provider.as_ref(), &policy) {
+        Ok(outputs) => {
+            let elapsed_us = t0.elapsed().as_micros() as u64;
+            Json(ChainResponse { outputs, elapsed_us }).into_response()
+        }
+        Err(e) => entitlement_forbidden(e),
+    }
 }
 
 #[derive(Deserialize)]
@@ -234,7 +302,11 @@ struct SviFitRequest {
     time_to_expiry_years: f64,
 }
 
-async fn svi_fit_handler(Json(req): Json<SviFitRequest>) -> Response {
+async fn svi_fit_handler(headers: HeaderMap, Json(req): Json<SviFitRequest>) -> Response {
+    let policy = policy_from_headers(&headers);
+    if let Err(e) = policy.require(greeks_cap::SVI_SURFACE) {
+        return entitlement_forbidden(e);
+    }
     match fit_svi_slice(
         &req.strikes,
         &req.ivs,
@@ -247,6 +319,119 @@ async fn svi_fit_handler(Json(req): Json<SviFitRequest>) -> Response {
         }
         None => bad_request("SVI calibration failed: require >= 3 valid strikes/IVs, matching lengths, forward > 0, time_to_expiry_years > 0"),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IsolatedIvRequest {
+    #[serde(alias = "market_price")]
+    market_price: f64,
+    spot: f64,
+    strike: f64,
+    #[serde(alias = "time_to_expiry_years")]
+    time_to_expiry_years: f64,
+    #[serde(default = "default_rate", alias = "risk_free_rate")]
+    rate: f64,
+    #[serde(default, alias = "dividend_yield")]
+    dividend_yield: f64,
+    right: String,
+    #[serde(default)]
+    model: Option<PricingModel>,
+    #[serde(default, alias = "tree_steps")]
+    tree_steps: Option<usize>,
+    #[serde(default, alias = "discrete_dividends")]
+    discrete_dividends: Vec<DividendInput>,
+}
+
+async fn iv_handler(headers: HeaderMap, Json(req): Json<IsolatedIvRequest>) -> Response {
+    let policy = policy_from_headers(&headers);
+    if let Err(e) = policy.require(greeks_cap::IV_SOLVER) {
+        return entitlement_forbidden(e);
+    }
+    let model = req.model.unwrap_or(PricingModel::BlackScholesMerton);
+    if model != PricingModel::BlackScholesMerton
+        && let Err(e) = policy.require(greeks_cap::AMERICAN_TREES)
+    {
+        return entitlement_forbidden(e);
+    }
+    let right = match parse_right_str(&req.right) {
+        Ok(r) => r,
+        Err(msg) => return bad_request(msg),
+    };
+    let divs: Vec<DiscreteDividend> = req
+        .discrete_dividends
+        .into_iter()
+        .map(|d| DiscreteDividend {
+            time_years: d.time_years,
+            amount: d.amount,
+        })
+        .collect();
+    let res = if model == PricingModel::BlackScholesMerton {
+        solve_european_iv(
+            req.market_price,
+            req.spot,
+            req.strike,
+            req.time_to_expiry_years,
+            req.rate,
+            req.dividend_yield,
+            right,
+            &divs,
+            None,
+        )
+    } else {
+        solve_american_iv(
+            req.market_price,
+            req.spot,
+            req.strike,
+            req.time_to_expiry_years,
+            req.rate,
+            req.dividend_yield,
+            right,
+            model,
+            req.tree_steps.unwrap_or(101),
+            &divs,
+            None,
+        )
+    };
+    let val = res.value();
+    Json(json!({
+        "impliedVolatility": val,
+        "converged": val.is_some(),
+        "model": model
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IsolatedHvRequest {
+    bars: Vec<OhlcBar>,
+    annualization: Option<f64>,
+}
+
+async fn hv_handler(headers: HeaderMap, Json(req): Json<IsolatedHvRequest>) -> Response {
+    let policy = policy_from_headers(&headers);
+    if let Err(e) = policy.require(greeks_cap::HISTORICAL_VOL) {
+        return entitlement_forbidden(e);
+    }
+    let ann = req.annualization.unwrap_or(TRADING_DAYS_PER_YEAR);
+    let closes: Vec<f64> = req.bars.iter().map(|b| b.close).collect();
+    let (Ok(c2c), Ok(pk), Ok(gk), Ok(yz)) = (
+        close_to_close(&closes, ann),
+        parkinson(&req.bars, ann),
+        garman_klass(&req.bars, ann),
+        yang_zhang(&req.bars, ann),
+    ) else {
+        return bad_request("Invalid or insufficient OHLC bars (need >= 3 consistent bars)");
+    };
+    Json(json!({
+        "annualization": ann,
+        "closeToClose": c2c,
+        "parkinson": pk,
+        "garmanKlass": gk,
+        "yangZhang": yz
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -360,7 +545,11 @@ fn finite_or_zero(v: f64) -> f64 {
     if v.is_finite() { v } else { 0.0 }
 }
 
-async fn export_payoff_handler(Json(req): Json<ExportPayoffRequest>) -> Response {
+async fn export_payoff_handler(headers: HeaderMap, Json(req): Json<ExportPayoffRequest>) -> Response {
+    let policy = policy_from_headers(&headers);
+    if let Err(e) = policy.require(greeks_cap::PAYOFF_INTEROP) {
+        return entitlement_forbidden(e);
+    }
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -628,6 +817,18 @@ async fn openapi_handler() -> Json<Value> {
                             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChainResponse" } } }
                         }
                     }
+                }
+            },
+            "/api/v1/iv": {
+                "post": {
+                    "summary": "Isolated European/American implied volatility inversion endpoint",
+                    "responses": { "200": { "description": "Implied volatility JSON" } }
+                }
+            },
+            "/api/v1/hv": {
+                "post": {
+                    "summary": "Isolated Historical Volatility (Close-to-Close, Parkinson, Garman-Klass, Yang-Zhang)",
+                    "responses": { "200": { "description": "Volatility estimators JSON" } }
                 }
             },
             "/api/v1/svi-fit": {
@@ -1153,6 +1354,20 @@ async fn handle_ws_connection(mut socket: WebSocket) {
     }
 }
 
+pub fn build_router() -> Router {
+    Router::new()
+        .route("/health", get(health))
+        .route("/api/v1/openapi.json", get(openapi_handler))
+        .route("/api/v1/price", post(price_handler))
+        .route("/api/v1/chain", post(chain_handler))
+        .route("/api/v1/iv", post(iv_handler))
+        .route("/api/v1/hv", post(hv_handler))
+        .route("/api/v1/svi-fit", post(svi_fit_handler))
+        .route("/api/v1/export/payoff-studio", post(export_payoff_handler))
+        .route("/ws/v1/stream", get(ws_stream_handler))
+        .layer(CorsLayer::permissive())
+}
+
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
@@ -1165,15 +1380,7 @@ async fn main() {
         std::process::exit(1);
     });
 
-    let app = Router::new()
-        .route("/health", get(health))
-        .route("/api/v1/openapi.json", get(openapi_handler))
-        .route("/api/v1/price", post(price_handler))
-        .route("/api/v1/chain", post(chain_handler))
-        .route("/api/v1/svi-fit", post(svi_fit_handler))
-        .route("/api/v1/export/payoff-studio", post(export_payoff_handler))
-        .route("/ws/v1/stream", get(ws_stream_handler))
-        .layer(CorsLayer::permissive());
+    let app = build_router();
 
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap_or_else(|e| {
         eprintln!("failed to bind {addr}: {e}");
@@ -1183,5 +1390,87 @@ async fn main() {
     if let Err(e) = axum::serve(listener, app).await {
         eprintln!("server error: {e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    async fn post_json(app: &Router, uri: &str, body: Value, tier: Option<&str>) -> (StatusCode, Value) {
+        let mut b = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json");
+        if let Some(t) = tier {
+            b = b.header("x-entitlement-tier", t);
+        }
+        let req = b.body(Body::from(body.to_string())).unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1_048_576).await.unwrap();
+        let val = serde_json::from_slice(&bytes).unwrap_or(json!({}));
+        (status, val)
+    }
+
+    #[tokio::test]
+    async fn isolated_iv_hv_and_rbac_403_enforcement() {
+        let app = build_router();
+
+        // Isolated IV works on dma_basic
+        let (st, iv_res) = post_json(
+            &app,
+            "/api/v1/iv",
+            json!({
+                "marketPrice": 8.45,
+                "spot": 500.0,
+                "strike": 505.0,
+                "timeToExpiryYears": 30.0 / 365.0,
+                "rate": 0.045,
+                "dividendYield": 0.01,
+                "right": "Call"
+            }),
+            Some("dma_basic"),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(iv_res["converged"].as_bool().unwrap());
+
+        // Isolated HV and SVI blocked on dma_basic with HTTP 403
+        let (st_svi, err_svi) = post_json(
+            &app,
+            "/api/v1/svi-fit",
+            json!({
+                "strikes": [90.0, 100.0, 110.0],
+                "ivs": [0.22, 0.20, 0.21],
+                "forward": 100.0,
+                "timeToExpiryYears": 0.1
+            }),
+            Some("dma_basic"),
+        )
+        .await;
+        assert_eq!(st_svi, StatusCode::FORBIDDEN);
+        assert_eq!(err_svi["requiredCapability"], "svi_surface");
+
+        // Isolated HV succeeds on electronic_cob
+        let (st_hv, hv_res) = post_json(
+            &app,
+            "/api/v1/hv",
+            json!({
+                "bars": [
+                    { "open": 100.0, "high": 101.5, "low": 99.5, "close": 101.0 },
+                    { "open": 101.0, "high": 102.0, "low": 100.2, "close": 100.5 },
+                    { "open": 100.5, "high": 102.5, "low": 100.0, "close": 102.0 },
+                    { "open": 102.0, "high": 103.0, "low": 101.0, "close": 101.8 }
+                ]
+            }),
+            Some("electronic_cob"),
+        )
+        .await;
+        assert_eq!(st_hv, StatusCode::OK);
+        assert!(hv_res["yangZhang"].as_f64().unwrap() > 0.0);
     }
 }

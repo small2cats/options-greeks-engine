@@ -2,10 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   BarChart3,
+  Check,
   Cpu,
   Flame,
   GitBranch,
   LineChart,
+  Lock,
+  Send,
+  Shield,
   Table2,
 } from 'lucide-react';
 import { MARKET_PRESETS } from './data/presets';
@@ -15,17 +19,24 @@ import type {
   DiscreteDividend,
   EngineParams,
   EvaluatedContract,
+  GreeksEntitlementPolicy,
   ImpliedVolMode,
   MarkPricePolicy,
   PricingModel,
   RatePoint,
+  SeatTier,
   StrategyLeg,
   ViewId,
+  WidgetId,
 } from './types';
 import {
+  GREEKS_CAP,
+  buildPayoffStudioPayload,
   createWasmChainBook,
   ensureWasm,
   evaluateChainWasm,
+  greeksPolicyPreset,
+  hasGreeksCap,
 } from './wasmEngine';
 import type { WasmChainBook } from './wasm/greeks_wasm';
 import {
@@ -36,14 +47,26 @@ import {
   VolatilitySurfaceView,
 } from './components/Views';
 
-function parseInitialParams(): { view: ViewId; presetId: string } {
+function parseInitialParams(): {
+  view: ViewId;
+  widget: WidgetId | null;
+  embed: boolean;
+  tier: SeatTier;
+  presetId: string;
+} {
   const qs = new URLSearchParams(window.location.search);
   const hash = window.location.hash.replace(/^#\/?/, '');
   const v = (qs.get('view') || hash || 'chain') as ViewId;
   const validViews: ViewId[] = ['chain', 'surface', 'scenario', 'curves', 'inspector'];
+  const w = qs.get('widget') as WidgetId | null;
+  const t = (qs.get('tier') || 'floor_institutional') as SeatTier;
+  const validTiers: SeatTier[] = ['dma_basic', 'electronic_cob', 'floor_institutional'];
   const preset = qs.get('preset') || 'SPY';
   return {
     view: validViews.includes(v) ? v : 'chain',
+    widget: w && validViews.includes(w) ? w : null,
+    embed: qs.get('embed') === '1' || qs.get('mode') === 'embed' || Boolean(w),
+    tier: validTiers.includes(t) ? t : 'floor_institutional',
     presetId: MARKET_PRESETS.some((p) => p.id === preset) ? preset : 'SPY',
   };
 }
@@ -89,11 +112,119 @@ export function App() {
   });
 
   const [legs, setLegs] = useState<StrategyLeg[]>([]);
+  const [policy, setPolicy] = useState<GreeksEntitlementPolicy>(() => greeksPolicyPreset(initial.tier));
+  const [sentFlash, setSentFlash] = useState(false);
+  const [tandemNotice, setTandemNotice] = useState<string | null>(null);
   const chainBookRef = useRef<WasmChainBook | null>(null);
+  const channelRef = useRef<BroadcastChannel | null>(null);
 
   useEffect(() => {
     ensureWasm().then(() => setWasmReady(true));
   }, []);
+
+  // Bidirectional Tandem Sync + Shared OMS Entitlements over BroadcastChannel & window.postMessage
+  useEffect(() => {
+    const ch = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('small2cats.trading.v1') : null;
+    channelRef.current = ch;
+
+    const handleMsg = (data: unknown) => {
+      if (!data || typeof data !== 'object') return;
+      const msg = data as {
+        type?: string;
+        policy?: { tier?: SeatTier; greeksMask?: number; maxLegs?: number };
+        payload?: {
+          symbol?: string;
+          spot?: number;
+          legs?: {
+            contractId: string;
+            right: 'Call' | 'Put';
+            strike: number;
+            expirationIso: string;
+            timeToExpiryYears: number;
+            quantity: number;
+            multiplier: number;
+            markPrice: number;
+            impliedVolatility?: number | null;
+            greeks?: Record<string, number>;
+          }[];
+        };
+      };
+      if (msg.type === 'oms:set-entitlements' && msg.policy?.tier) {
+        const nextPol =
+          typeof msg.policy.greeksMask === 'number'
+            ? { tier: msg.policy.tier, greeksMask: msg.policy.greeksMask, maxLegs: msg.policy.maxLegs }
+            : greeksPolicyPreset(msg.policy.tier);
+        setPolicy(nextPol);
+        if (!hasGreeksCap(nextPol, GREEKS_CAP.AMERICAN_TREES)) {
+          setParams((p) => ({ ...p, model: 0 }));
+        }
+      } else if (msg.type === 'payoff-to-greeks' && msg.payload?.legs) {
+        const p = msg.payload;
+        const incomingLegs = msg.payload.legs;
+        if (typeof p.spot === 'number' && p.spot > 0) setSpot(p.spot);
+        setLegs(
+          incomingLegs.map((l) => ({
+            contractId: l.contractId,
+            symbol: p.symbol ?? preset.symbol,
+            right: l.right === 'Put' ? 1 : 0,
+            strike: l.strike,
+            expirationIso: l.expirationIso,
+            timeToExpiryYears: l.timeToExpiryYears,
+            quantity: l.quantity,
+            multiplier: l.multiplier,
+            entryPrice: l.markPrice,
+            baseVolatility: l.impliedVolatility ?? params.historicalVolatility,
+            dividendYield: params.dividendYield,
+            greeks: {
+              theoretical_price: l.markPrice,
+              implied_volatility: l.impliedVolatility ?? params.historicalVolatility,
+              historical_volatility: params.historicalVolatility,
+              volatility_used: l.impliedVolatility ?? params.historicalVolatility,
+              delta: l.greeks?.delta ?? 0,
+              gamma: l.greeks?.gamma ?? 0,
+              vega: l.greeks?.vega ?? 0,
+              theta: l.greeks?.theta ?? 0,
+              rho: l.greeks?.rho ?? 0,
+              vanna: l.greeks?.vanna ?? 0,
+              volga: l.greeks?.volga ?? 0,
+              charm: l.greeks?.charm ?? 0,
+              speed: l.greeks?.speed ?? 0,
+              zomma: l.greeks?.zomma ?? 0,
+              color: l.greeks?.color ?? 0,
+              early_exercise_optimal: false,
+              status: 'Ok',
+            },
+          })),
+        );
+        setTandemNotice(`Imported ${incomingLegs.length} leg(s) from Options Payoff Studio`);
+      }
+    };
+
+    if (ch) ch.onmessage = (ev) => handleMsg(ev.data);
+    const onWin = (ev: MessageEvent) => handleMsg(ev.data);
+    window.addEventListener('message', onWin);
+    return () => {
+      ch?.close();
+      window.removeEventListener('message', onWin);
+    };
+  }, [preset.symbol, params.historicalVolatility, params.dividendYield]);
+
+  const updatePolicy = useCallback((next: GreeksEntitlementPolicy) => {
+    setPolicy(next);
+    if (!hasGreeksCap(next, GREEKS_CAP.AMERICAN_TREES)) {
+      setParams((p) => ({ ...p, model: 0 }));
+    }
+    channelRef.current?.postMessage({ type: 'oms:set-entitlements', policy: next });
+  }, []);
+
+  const sendToPayoffStudio = useCallback(() => {
+    if (!hasGreeksCap(policy, GREEKS_CAP.PAYOFF_INTEROP) || legs.length === 0) return;
+    const payload = buildPayoffStudioPayload(preset.symbol, spot, params, legs);
+    channelRef.current?.postMessage({ type: 'greeks-to-payoff', payload });
+    setSentFlash(true);
+    setTandemNotice(`Broadcasted ${legs.length} leg(s) (${preset.symbol}) to Options Payoff Studio`);
+    setTimeout(() => setSentFlash(false), 1500);
+  }, [policy, legs, preset.symbol, spot, params]);
 
   const selectPreset = useCallback((id: string) => {
     const next = MARKET_PRESETS.find((p) => p.id === id);
@@ -117,17 +248,20 @@ export function App() {
     setLegs([]);
   }, []);
 
-  // Re-evaluate full chain via Rust->WASM whenever inputs change
+  // Re-evaluate full chain via Rust->WASM whenever inputs or seat policy change
   const { evaluatedContracts, evalMs } = useMemo(() => {
     if (!wasmReady) return { evaluatedContracts: [] as EvaluatedContract[], evalMs: 0 };
+    const effectiveModel = hasGreeksCap(policy, GREEKS_CAP.AMERICAN_TREES) ? params.model : 0;
+    const effectiveDivs = hasGreeksCap(policy, GREEKS_CAP.CURVES_DIVIDENDS) ? params.discreteDividends : [];
+    const safeParams = { ...params, model: effectiveModel as PricingModel, discreteDividends: effectiveDivs };
     const updatedSpotContracts = rawContracts.map((c) => ({ ...c, spot }));
-    const { outputs, elapsedMs } = evaluateChainWasm(updatedSpotContracts, params);
+    const { outputs, elapsedMs } = evaluateChainWasm(updatedSpotContracts, safeParams, policy);
     const merged: EvaluatedContract[] = updatedSpotContracts.map((c, idx) => ({
       ...c,
       greeks: outputs[idx],
     }));
     return { evaluatedContracts: merged, evalMs: elapsedMs };
-  }, [wasmReady, rawContracts, spot, params]);
+  }, [wasmReady, rawContracts, spot, params, policy]);
 
   // Seed default 4-leg Iron Condor / ATM Straddle once contracts are evaluated for the active preset
   useEffect(() => {
@@ -286,6 +420,119 @@ export function App() {
     window.history.replaceState({}, '', url);
   };
 
+  const treesAllowed = hasGreeksCap(policy, GREEKS_CAP.AMERICAN_TREES);
+  const higherOrderAllowed = hasGreeksCap(policy, GREEKS_CAP.HIGHER_ORDER_GREEKS);
+  const sviAllowed = hasGreeksCap(policy, GREEKS_CAP.SVI_SURFACE);
+  const scenarioAllowed = hasGreeksCap(policy, GREEKS_CAP.SCENARIO_MATRIX);
+  const curvesAllowed = hasGreeksCap(policy, GREEKS_CAP.CURVES_DIVIDENDS);
+  const interopAllowed = hasGreeksCap(policy, GREEKS_CAP.PAYOFF_INTEROP);
+
+  const renderActiveView = (activeView: ViewId) => {
+    if (activeView === 'chain') {
+      return (
+        <OptionChainDesk
+          symbol={preset.symbol}
+          spot={spot}
+          contracts={evaluatedContracts}
+          params={params}
+          selectedExpiry={selectedExpiry}
+          onSelectExpiry={setSelectedExpiry}
+          streaming={streaming}
+          onToggleStream={() => setStreaming((s) => !s)}
+          streamRateHz={streamRateHz}
+          onChangeStreamRate={setStreamRateHz}
+          stickySpotMode={stickySpotMode}
+          onToggleStickySpotMode={() => setStickySpotMode((v) => !v)}
+          markPolicy={markPolicy}
+          onChangeMarkPolicy={setMarkPolicy}
+          streamStats={streamStats}
+          legs={legs}
+          onAddLeg={(c, qty) =>
+            setLegs((prev) => [
+              ...prev,
+              {
+                contractId: c.id,
+                symbol: c.symbol,
+                right: c.right,
+                strike: c.strike,
+                expirationIso: c.expirationIso,
+                timeToExpiryYears: c.timeToExpiryYears,
+                quantity: qty,
+                multiplier: 100,
+                entryPrice: c.marketPrice,
+                baseVolatility: Number.isFinite(c.greeks.implied_volatility)
+                  ? c.greeks.implied_volatility
+                  : params.historicalVolatility,
+                dividendYield: params.dividendYield,
+                greeks: c.greeks,
+              },
+            ])
+          }
+          onRemoveLeg={(idx) => setLegs((prev) => prev.filter((_, i) => i !== idx))}
+          onClearLegs={() => setLegs([])}
+          onImportContracts={(imported) => {
+            setRawContracts(imported);
+            if (imported[0]) {
+              setSpot(imported[0].spot);
+              setSelectedExpiry(imported[0].expiryLabel);
+            }
+          }}
+          onFetchLiveQuote={handleFetchLiveQuote}
+          higherOrderAllowed={higherOrderAllowed}
+          interopAllowed={interopAllowed}
+          onSendToPayoff={sendToPayoffStudio}
+        />
+      );
+    }
+    if (activeView === 'surface') {
+      return sviAllowed ? (
+        <VolatilitySurfaceView spot={spot} contracts={evaluatedContracts} params={params} />
+      ) : (
+        <GreeksLockedBanner cap="svi_surface" tier={policy.tier} />
+      );
+    }
+    if (activeView === 'scenario') {
+      return scenarioAllowed ? (
+        <ScenarioRiskView spot={spot} legs={legs} params={params} />
+      ) : (
+        <GreeksLockedBanner cap="scenario_matrix" tier={policy.tier} />
+      );
+    }
+    if (activeView === 'curves') {
+      return curvesAllowed ? (
+        <CurvesAndDividendsView
+          spot={spot}
+          params={params}
+          contracts={evaluatedContracts}
+          onUpdateRatePoints={(pts: RatePoint[]) =>
+            setParams((p) => ({ ...p, ratePoints: pts }))
+          }
+          onUpdateDiscreteDividends={(divs: DiscreteDividend[]) =>
+            setParams((p) => ({ ...p, discreteDividends: divs }))
+          }
+        />
+      ) : (
+        <GreeksLockedBanner cap="curves_dividends" tier={policy.tier} />
+      );
+    }
+    return <ModelInspectorView spot={spot} contracts={evaluatedContracts} params={params} />;
+  };
+
+  if (initial.embed) {
+    const widget = initial.widget ?? 'chain';
+    return (
+      <div className="min-h-screen bg-[#070A12] p-2 text-[#E2E8F0]">
+        {!wasmReady ? (
+          <div className="flex h-48 items-center justify-center rounded-xl border border-[#1C263B] bg-[#0E1422] text-sm text-slate-400">
+            Initializing WASM Widget...
+          </div>
+        ) : (
+          renderActiveView(widget)
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#070A12] text-[#E2E8F0]">
       {/* Institutional Top Telemetry Header */}
@@ -301,7 +548,7 @@ export function App() {
                   Options Greeks Engine
                 </h1>
                 <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30">
-                  RUST · WASM
+                  v1.0.2 · RUST · WASM
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">
@@ -338,19 +585,19 @@ export function App() {
 
             <select
               aria-label="Pricing Model"
-              value={params.model}
+              value={treesAllowed ? params.model : 0}
               onChange={(e) =>
                 setParams((p) => ({ ...p, model: Number(e.target.value) as PricingModel }))
               }
               className="rounded border border-[#24324D] bg-[#0E1422] px-2 py-1.5 text-slate-200"
             >
               <option value={0}>Black-Scholes-Merton (Euro)</option>
-              <option value={2}>Leisen-Reimer (Amer)</option>
-              <option value={1}>CRR Binomial (Amer)</option>
-              <option value={3}>Bjerksund-Stensland 2002</option>
+              <option value={2} disabled={!treesAllowed}>Leisen-Reimer (Amer){!treesAllowed ? ' [LOCK]' : ''}</option>
+              <option value={1} disabled={!treesAllowed}>CRR Binomial (Amer){!treesAllowed ? ' [LOCK]' : ''}</option>
+              <option value={3} disabled={!treesAllowed}>Bjerksund-Stensland 2002{!treesAllowed ? ' [LOCK]' : ''}</option>
             </select>
 
-            {(params.model === 1 || params.model === 2) && (
+            {(params.model === 1 || params.model === 2) && treesAllowed && (
               <div className="flex items-center gap-1 rounded border border-[#24324D] bg-[#0E1422] px-2 py-1">
                 <span className="text-slate-400">Steps</span>
                 <input
@@ -402,6 +649,30 @@ export function App() {
               <option value={2}>IV: Legacy Grid Strict</option>
             </select>
 
+            <div className="flex items-center gap-1 rounded border border-amber-500/35 bg-amber-500/10 px-2 py-1">
+              <Shield className="h-3.5 w-3.5 text-amber-400" />
+              <select
+                aria-label="OMS Seat Entitlement Tier"
+                value={policy.tier}
+                onChange={(e) => updatePolicy(greeksPolicyPreset(e.target.value as SeatTier))}
+                className="bg-transparent text-xs font-medium text-amber-200 outline-none"
+              >
+                <option value="floor_institutional" className="bg-[#0E1422]">Floor / Vol Desk</option>
+                <option value="electronic_cob" className="bg-[#0E1422]">Electronic COB</option>
+                <option value="dma_basic" className="bg-[#0E1422]">DMA Basic (BSM · 1st-Order)</option>
+              </select>
+            </div>
+
+            <button
+              disabled={!interopAllowed || legs.length === 0}
+              onClick={sendToPayoffStudio}
+              className="flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 font-medium text-cyan-300 hover:bg-cyan-500/25 disabled:opacity-40"
+              title="Send portfolio legs live to Options Payoff Studio"
+            >
+              {sentFlash ? <Check className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
+              Send &rarr; Payoff
+            </button>
+
             <div className="mono flex items-center gap-1.5 rounded border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-300">
               <Activity className="h-3.5 w-3.5" />
               <span>
@@ -436,94 +707,39 @@ export function App() {
 
       {/* Main Workspace */}
       <main className="mx-auto max-w-[1600px] p-4">
+        {tandemNotice && (
+          <div className="mb-3 flex items-center justify-between rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-200">
+            <span className="mono">{tandemNotice}</span>
+            <button onClick={() => setTandemNotice(null)} className="text-[11px] underline">
+              Dismiss
+            </button>
+          </div>
+        )}
         {!wasmReady ? (
           <div className="flex h-64 items-center justify-center rounded-xl border border-[#1C263B] bg-[#0E1422] text-sm text-slate-400">
             Initializing WebAssembly Quantitative Engine...
           </div>
         ) : (
-          <>
-            {view === 'chain' && (
-              <OptionChainDesk
-                symbol={preset.symbol}
-                spot={spot}
-                contracts={evaluatedContracts}
-                params={params}
-                selectedExpiry={selectedExpiry}
-                onSelectExpiry={setSelectedExpiry}
-                streaming={streaming}
-                onToggleStream={() => setStreaming((s) => !s)}
-                streamRateHz={streamRateHz}
-                onChangeStreamRate={setStreamRateHz}
-                stickySpotMode={stickySpotMode}
-                onToggleStickySpotMode={() => setStickySpotMode((v) => !v)}
-                markPolicy={markPolicy}
-                onChangeMarkPolicy={setMarkPolicy}
-                streamStats={streamStats}
-                legs={legs}
-                onAddLeg={(c, qty) =>
-                  setLegs((prev) => [
-                    ...prev,
-                    {
-                      contractId: c.id,
-                      symbol: c.symbol,
-                      right: c.right,
-                      strike: c.strike,
-                      expirationIso: c.expirationIso,
-                      timeToExpiryYears: c.timeToExpiryYears,
-                      quantity: qty,
-                      multiplier: 100,
-                      entryPrice: c.marketPrice,
-                      baseVolatility: Number.isFinite(c.greeks.implied_volatility)
-                        ? c.greeks.implied_volatility
-                        : params.historicalVolatility,
-                      dividendYield: params.dividendYield,
-                      greeks: c.greeks,
-                    },
-                  ])
-                }
-                onRemoveLeg={(idx) => setLegs((prev) => prev.filter((_, i) => i !== idx))}
-                onClearLegs={() => setLegs([])}
-                onImportContracts={(imported) => {
-                  setRawContracts(imported);
-                  if (imported[0]) {
-                    setSpot(imported[0].spot);
-                    setSelectedExpiry(imported[0].expiryLabel);
-                  }
-                }}
-                onFetchLiveQuote={handleFetchLiveQuote}
-              />
-            )}
-
-            {view === 'surface' && (
-              <VolatilitySurfaceView spot={spot} contracts={evaluatedContracts} params={params} />
-            )}
-
-            {view === 'scenario' && (
-              <ScenarioRiskView spot={spot} legs={legs} params={params} />
-            )}
-
-            {view === 'curves' && (
-              <CurvesAndDividendsView
-                spot={spot}
-                params={params}
-                contracts={evaluatedContracts}
-                onUpdateRatePoints={(pts: RatePoint[]) =>
-                  setParams((p) => ({ ...p, ratePoints: pts }))
-                }
-                onUpdateDiscreteDividends={(divs: DiscreteDividend[]) =>
-                  setParams((p) => ({ ...p, discreteDividends: divs }))
-                }
-              />
-            )}
-
-            {view === 'inspector' && (
-              <ModelInspectorView spot={spot} contracts={evaluatedContracts} params={params} />
-            )}
-          </>
+          renderActiveView(view)
         )}
       </main>
     </div>
   );
 }
+
+const GreeksLockedBanner: React.FC<{ cap: string; tier: SeatTier }> = ({ cap, tier }) => (
+  <div className="flex flex-col items-center justify-center rounded-xl border border-amber-500/30 bg-[#0E1422] p-10 text-center">
+    <Lock className="mb-3 h-7 w-7 text-amber-400" />
+    <div className="text-sm font-semibold text-slate-200">
+      Module Locked by OMS Seat Entitlement ({tier})
+    </div>
+    <p className="mt-1 max-w-md text-xs text-slate-400">
+      Switch seat entitlement to Electronic COB or Floor / Vol Desk to access this analytics module.
+    </p>
+    <span className="mono mt-3 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-300">
+      Required capability: {cap}
+    </span>
+  </div>
+);
 
 export default App;

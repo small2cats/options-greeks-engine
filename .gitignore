@@ -11,5 +11,4 @@ apps/terminal/src/wasm/
 *.dll
 *.dylib
 *.exe
-BENCHMARK_RESULTS.json
 .env

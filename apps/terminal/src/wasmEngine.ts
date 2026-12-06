@@ -2,6 +2,7 @@ import initWasm, {
   WasmChainBook,
   compute_convergence_json,
   compute_scenario_grid_json,
+  evaluate_chain_entitled_json,
   evaluate_chain_json,
   fit_svi_slice_json,
   run_wasm_microbenchmark,
@@ -10,13 +11,47 @@ import type {
   ChainContractInput,
   ConvergenceSample,
   EngineParams,
+  GreeksEntitlementPolicy,
   GreeksOutput,
   MarkPricePolicy,
   ScenarioCell,
+  SeatTier,
   StrategyLeg,
   SviFitReport,
   WasmBenchmarkSummary,
 } from './types';
+
+export const GREEKS_CAP = {
+  BSM_EUROPEAN: 1 << 0,
+  AMERICAN_TREES: 1 << 1,
+  FIRST_ORDER_GREEKS: 1 << 2,
+  HIGHER_ORDER_GREEKS: 1 << 3,
+  IV_SOLVER: 1 << 4,
+  SVI_SURFACE: 1 << 5,
+  HISTORICAL_VOL: 1 << 6,
+  SCENARIO_MATRIX: 1 << 7,
+  STREAMING_CHAIN_BOOK: 1 << 8,
+  CURVES_DIVIDENDS: 1 << 9,
+  PAYOFF_INTEROP: 1 << 10,
+} as const;
+
+export function greeksPolicyPreset(tier: SeatTier): GreeksEntitlementPolicy {
+  if (tier === 'dma_basic') {
+    return {
+      tier: 'dma_basic',
+      greeksMask: GREEKS_CAP.BSM_EUROPEAN | GREEKS_CAP.FIRST_ORDER_GREEKS | GREEKS_CAP.IV_SOLVER,
+      maxLegs: 4,
+    };
+  }
+  if (tier === 'electronic_cob') {
+    return { tier: 'electronic_cob', greeksMask: 0x07ff, maxLegs: 16 };
+  }
+  return { tier: 'floor_institutional', greeksMask: 0xffff_ffff, maxLegs: 1000 };
+}
+
+export function hasGreeksCap(policy: GreeksEntitlementPolicy, bit: number): boolean {
+  return (policy.greeksMask & bit) === bit;
+}
 
 let wasmReadyPromise: Promise<void> | null = null;
 
@@ -30,6 +65,7 @@ export async function ensureWasm(): Promise<void> {
 export function evaluateChainWasm(
   contracts: ChainContractInput[],
   params: EngineParams,
+  policy?: GreeksEntitlementPolicy,
 ): { outputs: GreeksOutput[]; elapsedMs: number } {
   const t0 = performance.now();
   const payloadQuotes = contracts.map((c) => ({
@@ -42,7 +78,14 @@ export function evaluateChainWasm(
     bid: c.bid,
     ask: c.ask,
   }));
-  const raw = evaluate_chain_json(JSON.stringify(payloadQuotes), JSON.stringify(params));
+  const raw = policy
+    ? evaluate_chain_entitled_json(
+        JSON.stringify(payloadQuotes),
+        JSON.stringify(params),
+        policy.greeksMask,
+        policy.tier === 'dma_basic' ? 0 : policy.tier === 'electronic_cob' ? 1 : 2,
+      )
+    : evaluate_chain_json(JSON.stringify(payloadQuotes), JSON.stringify(params));
   const outputs: GreeksOutput[] = JSON.parse(raw);
   return { outputs, elapsedMs: performance.now() - t0 };
 }

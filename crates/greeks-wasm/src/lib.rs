@@ -1,9 +1,11 @@
 use greeks_core::{
     ChainBook, ContractId, DayCountConvention, DiscreteDividend, EngineConfig, FlatRateProvider,
-    ImpliedVolMode, MarkPricePolicy, OptionInputs, OptionQuote, OptionRight, PricingModel,
-    RateInterpolation, RatePoint, SpotTickMode, StrategyLegSpec, TermStructureRateProvider,
-    UnderlyingId, VolatilitySource, compute, compute_chain, compute_convergence_profile,
-    compute_scenario_grid, fit_svi_slice,
+    GreeksEntitlementPolicy, GreeksSeatTier, ImpliedVolMode, MarkPricePolicy, OhlcBar,
+    OptionInputs, OptionQuote, OptionRight, PricingModel, RateInterpolation, RatePoint,
+    SpotTickMode, StrategyLegSpec, TermStructureRateProvider, UnderlyingId, VolatilitySource,
+    compute, compute_chain, compute_chain_with_policy, compute_convergence_profile,
+    compute_scenario_grid, fit_svi_slice, garman_klass, parkinson, solve_american_iv,
+    solve_european_iv, yang_zhang, close_to_close,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -159,6 +161,141 @@ pub fn evaluate_chain_json(quotes_json: &str, params_json: &str) -> Result<Strin
 
     let out = compute_chain(&quotes, &cfg, rate_p.as_ref());
     serde_json::to_string(&out).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Policy-gated chain evaluation enforcing `greeks_mask` capability bits (`schemas/platform-entitlements.v1.json`).
+#[wasm_bindgen]
+pub fn evaluate_chain_entitled_json(
+    quotes_json: &str,
+    params_json: &str,
+    greeks_mask: u32,
+    tier: u8,
+) -> Result<String, JsValue> {
+    let raw_quotes: Vec<WasmQuoteInput> =
+        serde_json::from_str(quotes_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let params: WasmEngineParams =
+        serde_json::from_str(params_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let cfg = build_cfg(&params);
+    let rate_p = build_rate_provider(&params.rate_points);
+    let policy = GreeksEntitlementPolicy {
+        tier: match tier {
+            0 => GreeksSeatTier::DmaBasic,
+            1 => GreeksSeatTier::ElectronicCob,
+            2 => GreeksSeatTier::FloorInstitutional,
+            _ => GreeksSeatTier::Custom,
+        },
+        greeks_mask,
+        greeks_capabilities: Vec::new(),
+    };
+    let quotes: Vec<OptionQuote> = raw_quotes
+        .into_iter()
+        .map(|q| OptionQuote {
+            symbol: q.symbol,
+            spot: q.spot,
+            strike: q.strike,
+            time_to_expiry_years: q.time_to_expiry_years,
+            right: if q.right == 1 {
+                OptionRight::Put
+            } else {
+                OptionRight::Call
+            },
+            market_price: q.market_price,
+            bid: q.bid,
+            ask: q.ask,
+        })
+        .collect();
+    let out = compute_chain_with_policy(&quotes, &cfg, rate_p.as_ref(), &policy)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    serde_json::to_string(&out).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IsolatedIvReq {
+    market_price: f64,
+    spot: f64,
+    strike: f64,
+    time_to_expiry_years: f64,
+    risk_free_rate: f64,
+    dividend_yield: f64,
+    right: u8,
+    model: u8,
+    tree_steps: Option<usize>,
+    #[serde(default)]
+    discrete_dividends: Vec<DiscreteDividend>,
+}
+
+/// Isolated Feature: standalone European/American implied volatility inversion without full chain overhead.
+#[wasm_bindgen]
+pub fn solve_iv_isolated_json(req_json: &str) -> Result<String, JsValue> {
+    let req: IsolatedIvReq =
+        serde_json::from_str(req_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let right = if req.right == 1 {
+        OptionRight::Put
+    } else {
+        OptionRight::Call
+    };
+    let model = map_model(req.model);
+    let res = if model == PricingModel::BlackScholesMerton {
+        solve_european_iv(
+            req.market_price,
+            req.spot,
+            req.strike,
+            req.time_to_expiry_years,
+            req.risk_free_rate,
+            req.dividend_yield,
+            right,
+            &req.discrete_dividends,
+            None,
+        )
+    } else {
+        solve_american_iv(
+            req.market_price,
+            req.spot,
+            req.strike,
+            req.time_to_expiry_years,
+            req.risk_free_rate,
+            req.dividend_yield,
+            right,
+            model,
+            req.tree_steps.unwrap_or(101),
+            &req.discrete_dividends,
+            None,
+        )
+    };
+    let iv_opt = res.value();
+    serde_json::to_string(&serde_json::json!({
+        "impliedVolatility": iv_opt,
+        "converged": iv_opt.is_some(),
+    }))
+    .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IsolatedHvReq {
+    bars: Vec<OhlcBar>,
+    annualization: Option<f64>,
+}
+
+/// Isolated Feature: standalone Historical Volatility estimators (`closeToClose`, `parkinson`, `garmanKlass`, `yangZhang`).
+#[wasm_bindgen]
+pub fn compute_hv_isolated_json(req_json: &str) -> Result<String, JsValue> {
+    let req: IsolatedHvReq =
+        serde_json::from_str(req_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let ann = req.annualization.unwrap_or(252.0);
+    let closes: Vec<f64> = req.bars.iter().map(|b| b.close).collect();
+    let c2c = close_to_close(&closes, ann).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let park = parkinson(&req.bars, ann).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let gk = garman_klass(&req.bars, ann).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let yz = yang_zhang(&req.bars, ann).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    serde_json::to_string(&serde_json::json!({
+        "closeToClose": c2c,
+        "parkinson": park,
+        "garmanKlass": gk,
+        "yangZhang": yz,
+    }))
+    .map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
 #[wasm_bindgen]

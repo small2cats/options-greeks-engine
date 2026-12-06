@@ -188,8 +188,12 @@ cargo run --release -p greeks-server -- --bind 127.0.0.1:8787
 - `GET /api/v1/openapi.json` — Live OpenAPI 3.1 specification.
 - `POST /api/v1/price` — Single option pricing + 11 Greeks (flat rate or `rateCurve` + `discreteDividends`).
 - `POST /api/v1/chain` — Parallel batch chain evaluation.
+- `POST /api/v1/iv` — **Isolated** European/American implied volatility inversion without full chain/Greeks overhead.
+- `POST /api/v1/hv` — **Isolated** Historical Volatility estimators (`closeToClose`, `parkinson`, `garmanKlass`, `yangZhang`).
 - `POST /api/v1/svi-fit` — Single-expiry Raw-SVI calibration & butterfly arbitrage report.
 - `POST /api/v1/export/payoff-studio` — Generates a validated `payoff-studio-interop.v1.json` payload.
+
+All REST endpoints honor `X-Entitlement-Tier` (`dma_basic | electronic_cob | floor_institutional`), `X-Entitlement-Mask`, and `X-Entitlement-Caps` headers per [schemas/platform-entitlements.v1.json](../schemas/platform-entitlements.v1.json), returning `HTTP 403 Forbidden` with `requiredCapability` when an unentitled primitive is requested and masking higher-order Greeks (`vanna..color`) on basic DMA seats.
 
 ### 6.2 WebSocket Streaming (`/ws/v1/stream`)
 Supports both JSON control/tick frames and packed little-endian binary frames:
@@ -235,7 +239,10 @@ Multi-leg strategies constructed in `apps/terminal`, `greeks-cli payoff-export`,
         "delta": 0.521, "gamma": 0.014, "vega": 0.668, "theta": -0.184, "rho": 0.241,
         "vanna": -0.009, "volga": 0.004, "charm": -0.002, "speed": -0.0003, "zomma": 0.0008, "color": -0.0005
       }
-    }
-  ]
-}
-```
+---
+
+## 8. Single-Widget Isolation, Shared RBAC & Tandem Bridge (`v1.0.2`)
+
+- **Chromeless Single-Widget Embed:** Mount any isolated terminal panel inside an OMS frame via `?widget=chain|surface|scenario|curves|inspector&embed=1&tier=electronic_cob` and push live seat permissions over `window.postMessage({ type: 'oms:set-entitlements', policy }, '*')`.
+- **Policy-Gated Native FFI:** Call `greeks_compute_single_with_policy(..., &policy, &out)` (`greeks_policy_preset(GREEKS_TIER_DMA_BASIC)`) to mask 2nd/3rd-order Greeks (`NaN`) and reject American tree models (`-4`) inside C/C#/.NET/Python runtimes.
+- **1-Click Tandem Bridge (`BroadcastChannel('small2cats.trading.v1')`):** Clicking **Send -> Payoff** in `apps/terminal` broadcasts a `payoff-studio-interop.v1.json` envelope (`{ type: 'greeks-to-payoff', payload }`) directly into **[options-payoff-studio](https://github.com/small2cats/options-payoff-studio)**, while `{ type: 'payoff-to-greeks', payload }` and `{ type: 'oms:set-entitlements', policy }` synchronize legs and seat tiers in reverse.
