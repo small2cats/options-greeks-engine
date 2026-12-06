@@ -21,7 +21,7 @@ Centralized pricing farms and remote risk servers break down under modern option
 
 **Options Greeks Engine** eliminates the round-trip bottleneck by placing a deterministic, zero-allocation quantitative engine directly at the edge—inside a C# .NET desktop OMS/EMS workstation, a native C/C++ feed-handler callback, a browser or OpenFin terminal via WebAssembly, or a dedicated IPC sidecar. On an 8-thread release build, evaluating a full **500-contract BSM chain (IV inversion + 11 Greeks)** drops from multi-second centralized round-trips to **136.93 µs (p50)** (`3.48M contracts/sec`), while single-tick streaming updates on `ChainBook` execute in **692 ns (p50)** with **0 B of heap allocation**.
 
-Designed from the perspective of a **Product Owner (Institutional Trading Platforms & AI-Augmented Delivery)**, this engine directly resolves the real-world desk failure modes that separate toy calculators from production trading infrastructure:
+Built to fix the real-world bottlenecks that show up in live options chains when quotes start moving fast:
 
 - **Eliminating silent edge-case bugs**: Explicit 8-state `ResultStatus` reporting (`AtExpiryPinned`, `ZeroVolatilityDeterministic`, `FallbackToHistorical`, `ArbitrageViolation`, etc.) rather than silent `NaN` masking or unflagged fallback substitutions.
 - **No artificial feed or UI throttling**: `ChainBook` processes bursty L1 option and underlying ticks synchronously on integer `ContractId` / `UnderlyingId` handles with zero heap churn.
@@ -196,5 +196,5 @@ dotnet build bindings/csharp/GreeksEngine.Native/GreeksEngine.Native.csproj -c R
 
 ## Author & License
 
-- **Author**: **Umer Farooq Baig** — Product Owner (Institutional Trading Platforms & AI-Augmented Delivery) · [GitHub](https://github.com/small2cats) · [LinkedIn](https://www.linkedin.com/in/ufb)
+- **Author**: **Umer Farooq Baig** · [GitHub](https://github.com/small2cats) · [LinkedIn](https://www.linkedin.com/in/ufb)
 - **License**: Licensed under the **GNU General Public License v3.0 (`GPL-3.0-or-later`)**. See [LICENSE](LICENSE) and [Cargo.toml](Cargo.toml).

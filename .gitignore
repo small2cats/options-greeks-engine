@@ -12,3 +12,4 @@ apps/terminal/src/wasm/
 *.dylib
 *.exe
 .env
+How to run.txt

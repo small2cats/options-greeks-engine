@@ -1,6 +1,6 @@
 # Business & Product Specification
 
-**Author**: Umer Farooq Baig — Product Owner (Institutional Trading Platforms & AI-Augmented Delivery) ([GitHub](https://github.com/small2cats) · [LinkedIn](https://www.linkedin.com/in/ufb))  
+**Author**: Umer Farooq Baig ([GitHub](https://github.com/small2cats) · [LinkedIn](https://www.linkedin.com/in/ufb))  
 **Scope**: Product requirements, institutional trading desk workflows, edge-residency economics, streaming market-data policy, and legacy OMS reconciliation strategy for `options-greeks-engine`.
 
 ---
