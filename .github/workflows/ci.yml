@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust-and-c-ffi:
+    name: Rust Workspace, C/C++ Headers & Python FFI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace release tests
+        run: cargo test --workspace --release
+
+      - name: Check C11 and C++20 header syntax
+        run: |
+          gcc -fsyntax-only -Wall -Wextra -std=c11 bindings/c/greeks_engine.h
+          g++ -x c++ -std=c++20 -Wall -Wextra -fsyntax-only bindings/c/greeks_engine.h
+
+      - name: Build greeks-ffi and run Python FFI tests
+        run: |
+          cargo build --release -p greeks-ffi
+          python3 bindings/python/test_ffi.py
+
+  wasm-and-terminal:
+    name: WASM Bindings & Terminal Web App
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain with wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install wasm-bindgen-cli 0.2.130
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+
+      - name: Build greeks-wasm and generate JS bindings
+        run: |
+          cargo build --release --target wasm32-unknown-unknown -p greeks-wasm
+          wasm-bindgen --target web --out-dir apps/terminal/src/wasm target/wasm32-unknown-unknown/release/greeks_wasm.wasm
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/terminal/pnpm-lock.yaml
+
+      - name: Install and build apps/terminal
+        run: |
+          pnpm --dir apps/terminal install
+          pnpm --dir apps/terminal build

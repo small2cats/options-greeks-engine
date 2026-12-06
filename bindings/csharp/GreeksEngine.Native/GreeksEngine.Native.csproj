@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>GreeksEngine.Native</AssemblyName>
+    <RootNamespace>GreeksEngine.Native</RootNamespace>
+    <Description>Zero-copy .NET 8 P/Invoke bindings for the options-greeks-engine native FFI library (greeks_ffi).</Description>
+  </PropertyGroup>
+
+</Project>

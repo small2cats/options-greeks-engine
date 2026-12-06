@@ -1,0 +1,14 @@
+[package]
+name = "greeks-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "CLI batch evaluator and unthrottled NDJSON streaming pipe for options-greeks-engine"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+csv = "1.3"
+greeks-core = { path = "../greeks-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }

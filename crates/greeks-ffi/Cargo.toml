@@ -1,0 +1,13 @@
+[package]
+name = "greeks-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "C/C++, C# .NET, and Python ABI bindings for greeks-core"
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+greeks-core = { path = "../greeks-core" }

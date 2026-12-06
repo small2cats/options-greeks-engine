@@ -1,0 +1,15 @@
+/target/
+**/node_modules/
+apps/terminal/dist/
+apps/terminal/src/wasm/
+*.tsbuildinfo
+**/__pycache__/
+*.pyc
+*.o
+*.so
+*.a
+*.dll
+*.dylib
+*.exe
+BENCHMARK_RESULTS.json
+.env

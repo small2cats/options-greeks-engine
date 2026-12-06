@@ -1,0 +1,17 @@
+[package]
+name = "greeks-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Low-latency REST and WebSocket (JSON + binary frame) options analytics microservice"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+clap = { version = "4.5", features = ["derive"] }
+futures-util = "0.3"
+greeks-core = { path = "../greeks-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { version = "1.43", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors"] }

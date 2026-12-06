@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/small2cats/options-greeks-engine/schemas/payoff-studio-interop.v1.json",
+  "title": "OptionsPayoffStudioInteropV1",
+  "description": "Shared multi-leg option strategy exchange payload between options-greeks-engine and Options Payoff Studio.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "symbol",
+    "spot",
+    "valuationTimestampUtc",
+    "rateCurve",
+    "legs"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "sourceEngine": {
+      "type": "string",
+      "default": "options-greeks-engine"
+    },
+    "symbol": {
+      "type": "string",
+      "minLength": 1
+    },
+    "spot": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "valuationTimestampUtc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "rateCurve": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["tenorYears", "rate"],
+        "properties": {
+          "tenorYears": { "type": "number", "minimum": 0 },
+          "rate": { "type": "number" }
+        }
+      }
+    },
+    "discreteDividends": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["timeYears", "amount"],
+        "properties": {
+          "timeYears": { "type": "number", "exclusiveMinimum": 0 },
+          "amount": { "type": "number", "minimum": 0 }
+        }
+      }
+    },
+    "legs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "contractId",
+          "right",
+          "strike",
+          "expirationIso",
+          "timeToExpiryYears",
+          "quantity",
+          "multiplier",
+          "markPrice",
+          "theoreticalPrice",
+          "impliedVolatility",
+          "greeks"
+        ],
+        "properties": {
+          "contractId": { "type": "string" },
+          "right": { "type": "string", "enum": ["Call", "Put"] },
+          "strike": { "type": "number", "exclusiveMinimum": 0 },
+          "expirationIso": { "type": "string" },
+          "timeToExpiryYears": { "type": "number", "minimum": 0 },
+          "quantity": { "type": "integer", "not": { "const": 0 } },
+          "multiplier": { "type": "number", "exclusiveMinimum": 0, "default": 100 },
+          "markPrice": { "type": "number", "minimum": 0 },
+          "theoreticalPrice": { "type": "number", "minimum": 0 },
+          "impliedVolatility": { "type": ["number", "null"] },
+          "greeks": {
+            "type": "object",
+            "required": ["delta", "gamma", "vega", "theta", "rho"],
+            "properties": {
+              "delta": { "type": "number" },
+              "gamma": { "type": "number" },
+              "vega": { "type": "number" },
+              "theta": { "type": "number" },
+              "rho": { "type": "number" },
+              "vanna": { "type": "number" },
+              "volga": { "type": "number" },
+              "charm": { "type": "number" },
+              "speed": { "type": "number" },
+              "zomma": { "type": "number" },
+              "color": { "type": "number" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

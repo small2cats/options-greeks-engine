@@ -1,0 +1,12 @@
+[package]
+name = "greeks-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Reproducible latency, throughput, and memory benchmarks for greeks-core"
+
+[dependencies]
+greeks-core = { path = "../greeks-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
