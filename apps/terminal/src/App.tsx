@@ -414,21 +414,23 @@ export function App() {
         </div>
 
         {/* Navigation Tabs */}
-        <div className="mx-auto flex max-w-[1600px] gap-1 overflow-x-auto px-4 pb-2">
-          {navTabs.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => switchView(t.id)}
-              className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
-                view === t.id
-                  ? 'bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-500/50'
-                  : 'text-slate-400 hover:bg-[#121A2B] hover:text-slate-200'
-              }`}
-            >
-              {t.icon}
-              {t.label}
-            </button>
-          ))}
+        <div className="border-t border-[#141D2E]/80">
+          <div className="mx-auto flex max-w-[1600px] items-center gap-1.5 overflow-x-auto px-4 py-2">
+            {navTabs.map((t) => (
+              <button
+                key={t.id}
+                onClick={() => switchView(t.id)}
+                className={`flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
+                  view === t.id
+                    ? 'border-cyan-500/50 bg-cyan-500/20 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.12)]'
+                    : 'border-transparent text-slate-400 hover:bg-[#121A2B] hover:text-slate-200'
+                }`}
+              >
+                {t.icon}
+                {t.label}
+              </button>
+            ))}
+          </div>
         </div>
       </header>
 
