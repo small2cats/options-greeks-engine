@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowRightLeft,
+  Check,
   CheckCircle2,
   Download,
   FileCode2,
@@ -9,6 +11,7 @@ import {
   Gauge,
   Layers,
   Lock,
+  Minus,
   Play,
   Plus,
   Send,
@@ -17,6 +20,7 @@ import {
   Upload,
   Zap,
 } from 'lucide-react';
+import { MARKET_PRESETS } from '../data/presets';
 import type {
   ChainContractInput,
   DiscreteDividend,
@@ -35,6 +39,8 @@ import {
   computeScenarioGridWasm,
   evaluateChainWasm,
   fitSviWasm,
+  formatDurationNs,
+  formatDurationUs,
   parseCsvChain,
   runWasmMicrobenchmarkNow,
 } from '../wasmEngine';
@@ -55,6 +61,10 @@ const fmtPct = (v: number, digits = 2) => (Number.isFinite(v) ? `${(v * 100).toF
  * ========================================================================== */
 export const OptionChainDesk: React.FC<{
   symbol: string;
+  presetId?: string;
+  onSelectPreset?: (id: string) => void;
+  onChangeSpot?: (nextSpot: number) => void;
+  embed?: boolean;
   spot: number;
   contracts: EvaluatedContract[];
   params: EngineParams;
@@ -71,15 +81,21 @@ export const OptionChainDesk: React.FC<{
   streamStats: { ticksPerSec: number; lastBatchUs: number; totalTicks: number; seqNo: number };
   legs: StrategyLeg[];
   onAddLeg: (c: EvaluatedContract, qty: number) => void;
+  onFlipLeg?: (idx: number) => void;
   onRemoveLeg: (idx: number) => void;
   onClearLegs: () => void;
   onImportContracts: (contracts: ChainContractInput[]) => void;
   onFetchLiveQuote: (provider: 'finnhub' | 'polygon', apiKey: string) => Promise<void>;
   higherOrderAllowed?: boolean;
   interopAllowed?: boolean;
+  sentFlash?: boolean;
   onSendToPayoff?: () => void;
 }> = ({
   symbol,
+  presetId,
+  onSelectPreset,
+  onChangeSpot,
+  embed = false,
   spot,
   contracts,
   params,
@@ -96,12 +112,14 @@ export const OptionChainDesk: React.FC<{
   streamStats,
   legs,
   onAddLeg,
+  onFlipLeg,
   onRemoveLeg,
   onClearLegs,
   onImportContracts,
   onFetchLiveQuote,
   higherOrderAllowed = true,
   interopAllowed = true,
+  sentFlash = false,
   onSendToPayoff,
 }) => {
   const [showHigherOrder, setShowHigherOrder] = useState(true);
@@ -187,11 +205,57 @@ export const OptionChainDesk: React.FC<{
       {/* Control Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#1C263B] bg-[#0E1422] px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">Expiry</span>
+          {embed && onSelectPreset && (
+            <label
+              title="Select underlying option chain snapshot"
+              className="flex items-center gap-1 rounded border border-[#24324D] bg-[#0A0F1C] px-2 py-1 text-xs"
+            >
+              <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                Symbol
+              </span>
+              <select
+                aria-label="Underlying Symbol Preset"
+                value={presetId ?? 'SPY'}
+                onChange={(e) => onSelectPreset(e.target.value)}
+                className="bg-transparent font-semibold text-cyan-300 outline-none"
+              >
+                {MARKET_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id} className="bg-[#0E1422]">
+                    {p.symbol}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {embed && onChangeSpot && (
+            <label
+              title="Underlying spot price ($)"
+              className="flex items-center gap-1 rounded border border-[#24324D] bg-[#0A0F1C] px-2 py-1 text-xs"
+            >
+              <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                Spot $
+              </span>
+              <input
+                aria-label="Underlying Spot Price"
+                type="number"
+                step="0.25"
+                value={spot}
+                onChange={(e) => onChangeSpot(Number(e.target.value))}
+                className="mono w-16 bg-transparent font-bold text-emerald-400 outline-none"
+              />
+            </label>
+          )}
+          <span
+            title="Select option chain expiration slice"
+            className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase"
+          >
+            Expiry
+          </span>
           {expiries.map((exp) => (
             <button
               key={exp}
               onClick={() => onSelectExpiry(exp)}
+              title={`View ${exp} expiration strikes and Greeks`}
               className={`rounded px-2.5 py-1 text-xs font-medium transition ${
                 exp === activeExpiry
                   ? 'bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-500/50'
@@ -206,6 +270,11 @@ export const OptionChainDesk: React.FC<{
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <button
             onClick={onToggleStream}
+            title={
+              streaming
+                ? 'Pause simulated live market tick stream'
+                : 'Start simulated live option and underlying tick feed through WasmChainBook'
+            }
             className={`flex items-center gap-1.5 rounded px-2.5 py-1 font-medium transition ${
               streaming
                 ? 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/50'
@@ -216,44 +285,61 @@ export const OptionChainDesk: React.FC<{
             {streaming ? 'Stop Stream' : 'Start Live Feed'}
           </button>
 
-          <select
-            aria-label="Stream Rate"
-            value={streamRateHz}
-            onChange={(e) => onChangeStreamRate(Number(e.target.value))}
-            className="rounded border border-[#24324D] bg-[#0A0F1C] px-2 py-1 text-xs text-slate-200"
+          <label
+            title="Target simulated tick ingestion rate (ticks per second)"
+            className="flex items-center gap-1 rounded border border-[#24324D] bg-[#0A0F1C] px-2 py-1"
           >
-            <option value={25}>25 ticks/s (UI)</option>
-            <option value={500}>500 ticks/s</option>
-            <option value={5000}>5,000 ticks/s</option>
-            <option value={25000}>25,000 ticks/s (Burst)</option>
-          </select>
+            <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+              Rate
+            </span>
+            <select
+              aria-label="Simulated Tick Stream Rate"
+              value={streamRateHz}
+              onChange={(e) => onChangeStreamRate(Number(e.target.value))}
+              className="bg-transparent text-xs text-slate-200 outline-none"
+            >
+              <option value={25} className="bg-[#0E1422]">25/s</option>
+              <option value={500} className="bg-[#0E1422]">500/s</option>
+              <option value={5000} className="bg-[#0E1422]">5,000/s</option>
+              <option value={25000} className="bg-[#0E1422]">25,000/s Burst</option>
+            </select>
+          </label>
 
           <button
             onClick={onToggleStickySpotMode}
-            title="Switch underlying tick evaluation mode"
+            title="Sticky-Vol Fast keeps cached IV on underlying spot ticks; Exact Reinvert re-solves implied volatility from option marks on every spot tick"
             className={`rounded border px-2 py-1 text-xs ${
               stickySpotMode
                 ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
                 : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
             }`}
           >
-            Spot: {stickySpotMode ? 'Sticky-Vol Fast' : 'Exact Reinvert'}
+            Spot Mode: {stickySpotMode ? 'Sticky-Vol' : 'Exact Reinvert'}
           </button>
 
-          <select
-            aria-label="Mark Price Policy"
-            value={markPolicy}
-            onChange={(e) => onChangeMarkPolicy(Number(e.target.value) as MarkPricePolicy)}
-            className="rounded border border-[#24324D] bg-[#0A0F1C] px-2 py-1 text-xs text-slate-200"
+          <label
+            title="Option price input used for implied volatility inversion (Midpoint, Size-Weighted Microprice, or Last Trade)"
+            className="flex items-center gap-1 rounded border border-[#24324D] bg-[#0A0F1C] px-2 py-1"
           >
-            <option value={0}>Mark: Mid</option>
-            <option value={1}>Mark: Microprice</option>
-            <option value={3}>Mark: Last</option>
-          </select>
+            <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+              Mark
+            </span>
+            <select
+              aria-label="Option Mark Price Policy"
+              value={markPolicy}
+              onChange={(e) => onChangeMarkPolicy(Number(e.target.value) as MarkPricePolicy)}
+              className="bg-transparent text-xs text-slate-200 outline-none"
+            >
+              <option value={0} className="bg-[#0E1422]">Mid</option>
+              <option value={1} className="bg-[#0E1422]">Microprice</option>
+              <option value={3} className="bg-[#0E1422]">Last</option>
+            </select>
+          </label>
 
           <button
             disabled={!higherOrderAllowed}
             onClick={() => setShowHigherOrder((v) => !v)}
+            title="Show or hide 2nd and 3rd-order sensitivity columns (Vega, Vanna, Charm)"
             className={`flex items-center gap-1 rounded border px-2 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-45 ${
               displayHigherOrder
                 ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300'
@@ -268,9 +354,12 @@ export const OptionChainDesk: React.FC<{
                 : '2nd/3rd Greeks: OFF'}
           </button>
 
-          <label className="flex cursor-pointer items-center gap-1 rounded border border-[#24324D] bg-[#0A0F1C] px-2 py-1 text-xs text-slate-300 hover:border-cyan-500/40">
+          <label
+            title="Upload a custom option chain snapshot from a local CSV or JSON file"
+            className="flex cursor-pointer items-center gap-1 rounded border border-[#24324D] bg-[#0A0F1C] px-2 py-1 text-xs text-slate-300 hover:border-cyan-500/40"
+          >
             <Upload className="h-3.5 w-3.5 text-cyan-400" />
-            CSV/JSON
+            Import CSV/JSON
             <input type="file" accept=".csv,.json" className="hidden" onChange={handleFileUpload} />
           </label>
         </div>
@@ -279,41 +368,58 @@ export const OptionChainDesk: React.FC<{
       {/* Live Stream & Feed Adapter Ribbon */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#1C263B] bg-[#0A0F1C] px-3 py-1.5 text-xs text-slate-400">
         <div className="flex flex-wrap items-center gap-4 mono">
-          <span className="flex items-center gap-1.5 text-slate-300">
+          <span
+            title="Monotonic tick sequence number processed by WasmChainBook"
+            className="flex items-center gap-1.5 text-slate-300"
+          >
             <Activity className={`h-3.5 w-3.5 ${streaming ? 'text-emerald-400 animate-pulse' : 'text-slate-500'}`} />
             Seq #{streamStats.seqNo.toLocaleString()}
           </span>
-          <span>
+          <span title="Measured WebAssembly option-tick evaluation throughput">
             Throughput:{' '}
             <strong className="text-emerald-400">{streamStats.ticksPerSec.toLocaleString()}</strong> ticks/s
           </span>
-          <span>
-            Batch Latency: <strong className="text-cyan-300">{streamStats.lastBatchUs.toFixed(1)} µs</strong>
+          <span title="Wall-clock execution time for the most recent 100ms tick batch (auto-scaled ns / µs / ms)">
+            Batch Latency:{' '}
+            <strong className="text-cyan-300">{formatDurationUs(streamStats.lastBatchUs)}</strong>
           </span>
-          <span>Processed: {streamStats.totalTicks.toLocaleString()}</span>
+          <span title="Cumulative ticks processed in this session">
+            Processed: {streamStats.totalTicks.toLocaleString()}
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <select
-            aria-label="Live Quote Adapter"
-            value={feedProvider}
-            onChange={(e) => setFeedProvider(e.target.value as 'finnhub' | 'polygon')}
-            className="rounded border border-[#24324D] bg-[#0E1422] px-1.5 py-0.5 text-[11px] text-slate-300"
+          <label
+            title="Optional external market data provider to pull live underlying spot quotes"
+            className="flex items-center gap-1 rounded border border-[#24324D] bg-[#0E1422] px-1.5 py-0.5 text-[11px] text-slate-300"
           >
-            <option value="finnhub">Finnhub Live Spot</option>
-            <option value="polygon">Polygon Prev Close</option>
-          </select>
+            <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+              Quote API
+            </span>
+            <select
+              aria-label="Live Quote Data Provider"
+              value={feedProvider}
+              onChange={(e) => setFeedProvider(e.target.value as 'finnhub' | 'polygon')}
+              className="bg-transparent text-[11px] text-slate-200 outline-none"
+            >
+              <option value="finnhub" className="bg-[#0E1422]">Finnhub</option>
+              <option value="polygon" className="bg-[#0E1422]">Polygon</option>
+            </select>
+          </label>
           <input
+            aria-label="Optional Market Data API Key"
+            title="Optional Finnhub or Polygon API key (stored only in your browser localStorage)"
             type="password"
-            placeholder="Optional API Key (local only)"
+            placeholder="API Key (optional)"
             value={apiKey}
             onChange={(e) => {
               setApiKey(e.target.value);
               localStorage.setItem('oge_market_api_key', e.target.value);
             }}
-            className="w-40 rounded border border-[#24324D] bg-[#0E1422] px-2 py-0.5 text-[11px] text-slate-200 placeholder:text-slate-600"
+            className="w-36 rounded border border-[#24324D] bg-[#0E1422] px-2 py-0.5 text-[11px] text-slate-200 placeholder:text-slate-600"
           />
           <button
+            title="Fetch latest underlying spot price from the selected market data provider"
             onClick={async () => {
               if (!apiKey.trim()) {
                 setFeedStatus('Enter API key to sync live spot (offline snapshots active)');
@@ -351,37 +457,37 @@ export const OptionChainDesk: React.FC<{
               </th>
             </tr>
             <tr className="border-b border-[#1C263B] bg-[#0B111F] text-[10px] text-slate-400">
-              <th className="px-1.5 py-1.5 text-center">+</th>
-              <th className="px-1.5 py-1.5">Bid/Ask</th>
-              <th className="px-1.5 py-1.5">Theo</th>
-              <th className="px-1.5 py-1.5 text-cyan-300">IV</th>
-              <th className="px-1.5 py-1.5">Δ</th>
-              <th className="px-1.5 py-1.5">Γ</th>
-              <th className="px-1.5 py-1.5">Θ/d</th>
+              <th className="px-1.5 py-1.5 text-center" title="Add Long (+1) or Short (-1) Call leg to strategy">+/-</th>
+              <th className="px-1.5 py-1.5" title="Best Call Bid and Ask quotes">Bid/Ask</th>
+              <th className="px-1.5 py-1.5" title="Model theoretical fair value ($)">Theo</th>
+              <th className="px-1.5 py-1.5 text-cyan-300" title="Annualized Implied Volatility (%)">IV</th>
+              <th className="px-1.5 py-1.5" title="Delta: dV/dS sensitivity per $1 underlying move">Δ</th>
+              <th className="px-1.5 py-1.5" title="Gamma: d²V/dS² rate of Delta change per $1 move">Γ</th>
+              <th className="px-1.5 py-1.5" title="Theta: daily option value time decay ($/day)">Θ/d</th>
               {displayHigherOrder && (
                 <>
-                  <th className="px-1.5 py-1.5">Vega</th>
-                  <th className="px-1.5 py-1.5 text-amber-300/90">Vanna</th>
-                  <th className="px-1.5 py-1.5 text-amber-300/90">Charm</th>
+                  <th className="px-1.5 py-1.5" title="Vega: sensitivity per +1% implied volatility point">Vega</th>
+                  <th className="px-1.5 py-1.5 text-amber-300/90" title="Vanna: cross-sensitivity dDelta/dVol">Vanna</th>
+                  <th className="px-1.5 py-1.5 text-amber-300/90" title="Charm: daily Delta bleed dDelta/dt">Charm</th>
                 </>
               )}
-              <th className="border-x border-[#1C263B] bg-[#11192B] px-3 py-1.5 text-center text-slate-200">
+              <th className="border-x border-[#1C263B] bg-[#11192B] px-3 py-1.5 text-center text-slate-200" title="Option Strike Price (K)">
                 K
               </th>
               {displayHigherOrder && (
                 <>
-                  <th className="px-1.5 py-1.5 text-amber-300/90">Charm</th>
-                  <th className="px-1.5 py-1.5 text-amber-300/90">Vanna</th>
-                  <th className="px-1.5 py-1.5">Vega</th>
+                  <th className="px-1.5 py-1.5 text-amber-300/90" title="Charm: daily Delta bleed dDelta/dt">Charm</th>
+                  <th className="px-1.5 py-1.5 text-amber-300/90" title="Vanna: cross-sensitivity dDelta/dVol">Vanna</th>
+                  <th className="px-1.5 py-1.5" title="Vega: sensitivity per +1% implied volatility point">Vega</th>
                 </>
               )}
-              <th className="px-1.5 py-1.5">Θ/d</th>
-              <th className="px-1.5 py-1.5">Γ</th>
-              <th className="px-1.5 py-1.5">Δ</th>
-              <th className="px-1.5 py-1.5 text-cyan-300">IV</th>
-              <th className="px-1.5 py-1.5">Theo</th>
-              <th className="px-1.5 py-1.5">Bid/Ask</th>
-              <th className="px-1.5 py-1.5 text-center">+</th>
+              <th className="px-1.5 py-1.5" title="Theta: daily option value time decay ($/day)">Θ/d</th>
+              <th className="px-1.5 py-1.5" title="Gamma: d²V/dS² rate of Delta change per $1 move">Γ</th>
+              <th className="px-1.5 py-1.5" title="Delta: dV/dS sensitivity per $1 underlying move">Δ</th>
+              <th className="px-1.5 py-1.5 text-cyan-300" title="Annualized Implied Volatility (%)">IV</th>
+              <th className="px-1.5 py-1.5" title="Model theoretical fair value ($)">Theo</th>
+              <th className="px-1.5 py-1.5" title="Best Put Bid and Ask quotes">Bid/Ask</th>
+              <th className="px-1.5 py-1.5 text-center" title="Add Long (+1) or Short (-1) Put leg to strategy">+/-</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#162033]">
@@ -397,13 +503,22 @@ export const OptionChainDesk: React.FC<{
                   {/* CALL SIDE */}
                   <td className={`px-1 py-1 text-center ${callItm ? 'bg-emerald-950/20' : ''}`}>
                     {call && (
-                      <button
-                        onClick={() => onAddLeg(call, 1)}
-                        title="Add +1 Call leg"
-                        className="rounded bg-[#162238] p-0.5 text-emerald-400 hover:bg-emerald-500/20"
-                      >
-                        <Plus className="h-3 w-3" />
-                      </button>
+                      <span className="inline-flex items-center gap-0.5">
+                        <button
+                          onClick={() => onAddLeg(call, 1)}
+                          title={`Buy +1 ${symbol} ${strike} Call leg`}
+                          className="rounded bg-[#162238] p-0.5 text-emerald-400 hover:bg-emerald-500/20"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                        <button
+                          onClick={() => onAddLeg(call, -1)}
+                          title={`Short -1 ${symbol} ${strike} Call leg`}
+                          className="rounded bg-[#162238] p-0.5 text-rose-400 hover:bg-rose-500/20"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                      </span>
                     )}
                   </td>
                   <td className={`px-1.5 py-1 text-slate-300 ${callItm ? 'bg-emerald-950/20' : ''}`}>
@@ -497,13 +612,22 @@ export const OptionChainDesk: React.FC<{
                   </td>
                   <td className={`px-1 py-1 text-center ${putItm ? 'bg-rose-950/20' : ''}`}>
                     {put && (
-                      <button
-                        onClick={() => onAddLeg(put, 1)}
-                        title="Add +1 Put leg"
-                        className="rounded bg-[#162238] p-0.5 text-rose-400 hover:bg-rose-500/20"
-                      >
-                        <Plus className="h-3 w-3" />
-                      </button>
+                      <span className="inline-flex items-center gap-0.5">
+                        <button
+                          onClick={() => onAddLeg(put, 1)}
+                          title={`Buy +1 ${symbol} ${strike} Put leg`}
+                          className="rounded bg-[#162238] p-0.5 text-emerald-400 hover:bg-emerald-500/20"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                        <button
+                          onClick={() => onAddLeg(put, -1)}
+                          title={`Short -1 ${symbol} ${strike} Put leg`}
+                          className="rounded bg-[#162238] p-0.5 text-rose-400 hover:bg-rose-500/20"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                      </span>
                     )}
                   </td>
                 </tr>
@@ -530,52 +654,73 @@ export const OptionChainDesk: React.FC<{
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={onClearLegs}
+              title="Remove all option legs from the active strategy portfolio"
               className="rounded border border-[#24324D] bg-[#0A0F1C] px-2 py-1 text-xs text-slate-400 hover:text-slate-200"
             >
               Clear
             </button>
             <button
-              disabled={!interopAllowed}
+              disabled={!interopAllowed || legs.length === 0}
               onClick={onSendToPayoff}
               className="flex items-center gap-1.5 rounded bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/50 hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40"
-              title="Broadcast strategy live to Options Payoff Studio"
+              title="Broadcast and persist strategy live to Options Payoff Studio"
             >
-              <Send className="h-3.5 w-3.5" />
-              Send &rarr; Payoff Studio
+              {sentFlash ? <Check className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
+              {sentFlash ? 'Synced to Payoff Studio!' : 'Send \u2192 Payoff Studio'}
             </button>
             <button
-              disabled={!interopAllowed}
+              disabled={!interopAllowed || legs.length === 0}
               onClick={() => setShowExportModal(true)}
+              title="Inspect or download the payoff-studio-interop.v1.json payload"
               className="flex items-center gap-1.5 rounded bg-cyan-500/20 px-2.5 py-1 text-xs font-medium text-cyan-300 ring-1 ring-cyan-500/50 hover:bg-cyan-500/30 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <FileCode2 className="h-3.5 w-3.5" />
-              Export Payoff Studio JSON
+              Interop JSON
             </button>
           </div>
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {legs.map((l, idx) => (
-            <div
-              key={`${l.contractId}-${idx}`}
-              className="flex items-center gap-2 rounded border border-[#22304A] bg-[#0A0F1C] px-2.5 py-1 text-xs mono"
-            >
-              <span className={l.quantity > 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                {l.quantity > 0 ? `+${l.quantity}` : l.quantity}
-              </span>
-              <span className="text-slate-200">
-                {l.symbol} {l.strike} {l.right === 0 ? 'C' : 'P'}
-              </span>
-              <span className="text-slate-400">@ {l.entryPrice.toFixed(2)}</span>
-              <span className="text-cyan-300">IV {fmtPct(l.baseVolatility, 1)}</span>
-              <button onClick={() => onRemoveLeg(idx)} className="text-slate-500 hover:text-rose-400">
-                <Trash2 className="h-3 w-3" />
-              </button>
-            </div>
-          ))}
+          {legs.length === 0 ? (
+            <span className="text-xs text-slate-500">
+              No active legs — click <span className="mono text-emerald-400">+</span> (Long) or{' '}
+              <span className="mono text-rose-400">&minus;</span> (Short) on any Call or Put row above to build a strategy.
+            </span>
+          ) : (
+            legs.map((l, idx) => (
+              <div
+                key={`${l.contractId}-${idx}`}
+                className="flex items-center gap-2 rounded border border-[#22304A] bg-[#0A0F1C] px-2.5 py-1 text-xs mono"
+              >
+                <button
+                  type="button"
+                  onClick={() => onFlipLeg?.(idx)}
+                  title="Click to flip leg between Long (+) and Short (-)"
+                  className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-semibold transition hover:bg-white/5 ${
+                    l.quantity > 0 ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
+                  {l.quantity > 0 ? `+${l.quantity}` : l.quantity}
+                  <ArrowRightLeft className="h-2.5 w-2.5 opacity-70" />
+                </button>
+                <span className="text-slate-200">
+                  {l.symbol} {l.strike} {l.right === 0 ? 'C' : 'P'}
+                </span>
+                <span className="text-slate-400">@ {l.entryPrice.toFixed(2)}</span>
+                <span className="text-cyan-300">IV {fmtPct(l.baseVolatility, 1)}</span>
+                <button
+                  onClick={() => onRemoveLeg(idx)}
+                  title="Remove leg"
+                  className="text-slate-500 hover:text-rose-400"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
+            ))
+          )}
         </div>
       </div>
 
@@ -1108,27 +1253,27 @@ export const ModelInspectorView: React.FC<{
             <div className="space-y-1.5 text-xs mono">
               <div className="flex justify-between rounded bg-[#0A0F1C] px-2.5 py-1.5">
                 <span className="text-slate-400">Single BSM (IV + 11 Greeks)</span>
-                <span className="text-emerald-400">{(bench.bsmSingleNs / 1000).toFixed(2)} µs</span>
+                <span className="text-emerald-400">{formatDurationNs(bench.bsmSingleNs)}</span>
               </div>
               <div className="flex justify-between rounded bg-[#0A0F1C] px-2.5 py-1.5">
                 <span className="text-slate-400">Single BS2002 (Amer IV + 11)</span>
-                <span className="text-cyan-300">{(bench.bs2002SingleNs / 1000).toFixed(2)} µs</span>
+                <span className="text-cyan-300">{formatDurationNs(bench.bs2002SingleNs)}</span>
               </div>
               <div className="flex justify-between rounded bg-[#0A0F1C] px-2.5 py-1.5">
                 <span className="text-slate-400">Single LR-101 Tree (IV + 11)</span>
-                <span className="text-cyan-300">{(bench.lr101SingleNs / 1000).toFixed(1)} µs</span>
+                <span className="text-cyan-300">{formatDurationNs(bench.lr101SingleNs)}</span>
               </div>
               <div className="flex justify-between rounded bg-[#0A0F1C] px-2.5 py-1.5">
                 <span className="text-slate-400">500-Chain BSM (WASM)</span>
-                <span className="text-emerald-400">{bench.chain500BsmMs.toFixed(2)} ms</span>
+                <span className="text-emerald-400">{formatDurationUs(bench.chain500BsmMs * 1000)}</span>
               </div>
               <div className="flex justify-between rounded bg-[#0A0F1C] px-2.5 py-1.5">
                 <span className="text-slate-400">500-Chain LR-101 (WASM)</span>
-                <span className="text-amber-300">{bench.chain500LrMs.toFixed(1)} ms</span>
+                <span className="text-amber-300">{formatDurationUs(bench.chain500LrMs * 1000)}</span>
               </div>
               <div className="flex justify-between rounded bg-[#0A0F1C] px-2.5 py-1.5">
                 <span className="text-slate-400">1,000-Contract Sticky Spot Tick</span>
-                <span className="text-emerald-400">{bench.stickyStream1000Us.toFixed(1)} µs</span>
+                <span className="text-emerald-400">{formatDurationUs(bench.stickyStream1000Us)}</span>
               </div>
             </div>
           ) : (

@@ -173,20 +173,45 @@ export function createWasmChainBook(
   return new WasmChainBook(model, treeSteps, dayCount, markPolicy);
 }
 
+export function formatDurationUs(us: number): string {
+  if (!Number.isFinite(us) || us <= 0) return '0 µs';
+  if (us < 1) return `${Math.max(1, Math.round(us * 1000))} ns`;
+  if (us < 1000) return `${us < 100 ? us.toFixed(1) : Math.round(us)} µs`;
+  if (us < 1_000_000) return `${(us / 1000).toFixed(2)} ms`;
+  return `${(us / 1_000_000).toFixed(2)} s`;
+}
+
+export function formatDurationNs(ns: number): string {
+  if (!Number.isFinite(ns) || ns <= 0) return '0 ns';
+  if (ns < 1000) return `${Math.round(ns)} ns`;
+  return formatDurationUs(ns / 1000);
+}
+
 export function buildPayoffStudioPayload(
   symbol: string,
   spot: number,
   params: EngineParams,
   legs: StrategyLeg[],
 ) {
+  const rateCurve =
+    params.ratePoints.length > 0
+      ? params.ratePoints.map((p) => ({
+          tenorYears: p.tenor_years,
+          rate: p.rate,
+        }))
+      : [{ tenorYears: 1.0, rate: 0.045 }];
+  const discreteDividends = params.discreteDividends.map((d) => ({
+    timeYears: d.time_years,
+    amount: d.amount,
+  }));
   return {
     schemaVersion: '1.0',
     sourceEngine: 'options-greeks-engine',
     symbol,
     spot,
     valuationTimestampUtc: new Date().toISOString(),
-    rateCurve: params.ratePoints,
-    discreteDividends: params.discreteDividends,
+    rateCurve,
+    discreteDividends,
     legs: legs.map((leg) => ({
       contractId: leg.contractId,
       right: leg.right === 0 ? 'Call' : 'Put',

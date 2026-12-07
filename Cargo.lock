@@ -371,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "greeks-bench"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "greeks-core",
  "serde",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "greeks-cli"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "clap",
  "csv",
@@ -391,7 +391,7 @@ dependencies = [
 
 [[package]]
 name = "greeks-core"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "libm",
  "rayon",
@@ -401,14 +401,14 @@ dependencies = [
 
 [[package]]
 name = "greeks-ffi"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "greeks-core",
 ]
 
 [[package]]
 name = "greeks-server"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "axum",
  "clap",
@@ -423,7 +423,7 @@ dependencies = [
 
 [[package]]
 name = "greeks-wasm"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "greeks-core",
  "js-sys",
