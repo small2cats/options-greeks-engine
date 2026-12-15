@@ -112,3 +112,9 @@ To allow institutional desks to run side-by-side migration reconciliation agains
 | **`LegacyGridStrict`** | Snapped via `snap_to_legacy_grid()` with `0.3505` non-convergence floor | **Snapped / floored IV** | Exact regression parity testing against legacy OMS/EMS workstation snapshots |
 
 By separating display parity from risk math—and documenting the exact discretization constants in `crates/greeks-core/src/iv.rs`—engineering and product teams gain full auditability during platform cutover.
+
+### 5.4 Production Risk & Decision-Safety Safeguard
+Because quantized (`8.75%`) or floored (`35.05%`) volatility directly distorts theoretical fair values, hedge ratios, and pre-trade margin checks, `ImpliedVolMode` enforces strict operational boundaries so legacy compatibility never compromises financial decisions:
+- **Safe Production Default (`Precise`)**: Every live pricing, quoting, and risk interface defaults to `ImpliedVolMode::Precise` (`1e-10` continuous convergence), ensuring traders and risk managers never act on bucketed or floored volatility.
+- **Display-Only Cutover Isolation (`LegacyGridDisplayOnly`)**: During desk migration UAT, traders accustomed to legacy screen formatting only ever observe quantized numbers in the display column while theoretical fair value, Delta, Gamma, Vega, Theta, and scenario risk strictly consume exact continuous IV—guaranteeing side-by-side familiarity without corrupting hedges or P&L attribution.
+- **Offline Regression Gate (`LegacyGridStrict`)**: Strict legacy emulation is restricted strictly to offline regression harnesses verifying historical workstation snapshots and is explicitly gated out of live quoting, order routing, and production risk aggregation.
