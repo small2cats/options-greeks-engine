@@ -89,10 +89,10 @@ When an underlying equity/index tick arrives, `ChainBook` supports two explicit 
 
 ---
 
-## 5. Anonymized Product Case Study: Legacy OMS Binomial IV Quantization & Fallback Floor
+## 5. Illustrative Legacy Compatibility Pattern: Coarse-Grid Binomial IV Quantization
 
-### 5.1 Observed Production Anomaly
-During comparative UAT against a legacy institutional OMS/EMS workstation, side-by-side audits uncovered two systematic discrepancies in American binomial implied volatility reporting:
+### 5.1 Legacy Workstation Compatibility Pattern
+Older desktop options workstations sometimes expose coarse binomial implied-volatility search lattices or hard-coded fallback floors when migrating desks onto continuous solvers. To illustrate how an options engine can support migration cutover without polluting live risk, `options-greeks-engine` models two classic legacy anomalies explicitly:
 1. **Coarse `8.75%` Quantization Grid**: Binomial implied volatilities snapped to discrete buckets spaced `0.0875` (`8.75%` volatility, matching a `280% / 32` coarse search lattice) anchored at `0.0005`:
    $$\sigma_{\text{legacy}}(b) = 0.0005 + b \times 0.0875, \quad b \in \{0, 1, \dots, 80\}$$
    An option whose true market IV was `18.5%` (`0.1850`) was quantized to bin $2$ (`17.55%`), while `22.0%` snapped to bin $3$ (`26.30%`)—an artificial jump of up to **4.375 volatility points**.
@@ -103,7 +103,7 @@ During comparative UAT against a legacy institutional OMS/EMS workstation, side-
 - **Unexplained P&L Attribution Noise**: When market IV crosses the midpoint between two `8.75%` bins, quantized Delta and Vega jump discontinuously on tiny quote ticks even when market conditions are stable.
 
 ### 5.3 Product Solution: `ImpliedVolMode`
-To allow institutional desks to run side-by-side migration reconciliation against a legacy OMS/EMS workstation without polluting production Greeks, `options-greeks-engine` models quantization explicitly through `ImpliedVolMode`:
+To let institutional desks run side-by-side migration checks against coarse-grid legacy displays without polluting production Greeks, `options-greeks-engine` models quantization explicitly through `ImpliedVolMode`:
 
 | Mode | `implied_volatility` Field | Volatility Driving Greeks & Theo | Intended Use |
 | :--- | :--- | :--- | :--- |
