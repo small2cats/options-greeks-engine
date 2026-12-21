@@ -51,8 +51,15 @@ import {
   VolatilitySurfaceView,
 } from './components/Views';
 
-const GREEKS_STATE_KEY = 'small2cats.greeks.state.v1';
-const SHARED_TRADING_KEY = 'small2cats.trading.shared.v1';
+const GREEKS_STATE_KEY = 'small2cats.greeks.state.v2';
+const SHARED_TRADING_KEY = 'small2cats.trading.shared.v2';
+
+function defaultExpiryForPreset(contracts: ChainContractInput[]): string {
+  const m30 = contracts.find((c) => c.expiryLabel.includes('30D'));
+  if (m30) return m30.expiryLabel;
+  const nonZeroDte = contracts.find((c) => !c.expiryLabel.includes('0DTE'));
+  return nonZeroDte?.expiryLabel ?? contracts[0]?.expiryLabel ?? '';
+}
 
 interface IncomingInteropLeg {
   contractId: string;
@@ -262,7 +269,8 @@ export function App() {
 
   const [rawContracts, setRawContracts] = useState<ChainContractInput[]>(bootPreset.contracts);
   const [selectedExpiry, setSelectedExpiry] = useState<string>(
-    (!initial.hasExplicitPreset && savedOnBoot?.selectedExpiry) || bootPreset.contracts[0]?.expiryLabel || '',
+    (!initial.hasExplicitPreset && savedOnBoot?.selectedExpiry) ||
+      defaultExpiryForPreset(bootPreset.contracts),
   );
 
   const [params, setParams] = useState<EngineParams>(() =>
@@ -315,6 +323,7 @@ export function App() {
 
   const [sentFlash, setSentFlash] = useState(false);
   const [tandemNotice, setTandemNotice] = useState<string | null>(null);
+  const [mobileControlsOpen, setMobileControlsOpen] = useState(false);
   const chainBookRef = useRef<WasmChainBook | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const inboundMuteRef = useRef(false);
@@ -339,7 +348,7 @@ export function App() {
       if (matchingPreset && matchingPreset.id !== presetId) {
         setPresetId(matchingPreset.id);
         setRawContracts(matchingPreset.contracts);
-        setSelectedExpiry(matchingPreset.contracts[0]?.expiryLabel ?? '');
+        setSelectedExpiry(defaultExpiryForPreset(matchingPreset.contracts));
         const nextP = buildParamsFromPreset(matchingPreset);
         setParams(nextP);
         nextVol = nextP.historicalVolatility;
@@ -499,7 +508,7 @@ export function App() {
     setActiveSymbol(next.symbol);
     setSpot(next.spot);
     setRawContracts(next.contracts);
-    setSelectedExpiry(next.contracts[0]?.expiryLabel ?? '');
+    setSelectedExpiry(defaultExpiryForPreset(next.contracts));
     setParams(buildParamsFromPreset(next));
     setLegsCleared(false);
     setLegs([]);
@@ -730,6 +739,8 @@ export function App() {
           onSelectPreset={selectPreset}
           onChangeSpot={(nextSpot) => setSpot(Math.max(0.01, nextSpot))}
           embed={initial.embed}
+          evalMs={evalMs}
+          mobileControlsOpen={mobileControlsOpen}
           spot={spot}
           contracts={evaluatedContracts}
           params={params}
@@ -835,7 +846,8 @@ export function App() {
 
   if (initial.embed) {
     return (
-      <div className="min-h-screen bg-[#070A12] p-2 text-[#E2E8F0]">
+      <main className="min-h-screen bg-[#070A12] p-2 text-[#E2E8F0]">
+        <h1 className="sr-only">Options Greeks Engine</h1>
         {!wasmReady ? (
           <div className="flex h-48 items-center justify-center rounded-xl border border-[#1C263B] bg-[#0E1422] text-sm text-slate-400">
             Initializing WASM Widget...
@@ -843,7 +855,7 @@ export function App() {
         ) : (
           renderActiveView(activeWidget)
         )}
-      </div>
+      </main>
     );
   }
 
@@ -851,39 +863,59 @@ export function App() {
     <div className="min-h-screen bg-[#070A12] text-[#E2E8F0]">
       {/* Institutional Top Telemetry Header */}
       <header className="sticky top-0 z-30 border-b border-[#1C263B] bg-[#0A0F1C]/95 backdrop-blur">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-          <div className="flex flex-wrap items-center gap-3">
-            <a
-              href={resolvePortfolioHref()}
-              title="Return to Umer Farooq Baig main portfolio website"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#0E1422] px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-emerald-400/60 hover:text-emerald-300"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Portfolio
-            </a>
+        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-4 sm:py-2.5">
+          <div className="flex w-full flex-wrap items-center justify-between gap-2 md:w-auto md:justify-start md:gap-3">
+            <div className="flex items-center gap-2 sm:gap-3">
+              <a
+                href={resolvePortfolioHref()}
+                title="Return to Umer Farooq Baig main portfolio website"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-[#0E1422] px-2 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-emerald-400/60 hover:text-emerald-300 sm:gap-1.5 sm:px-2.5"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Portfolio</span>
+              </a>
 
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-cyan-500/15 ring-1 ring-cyan-500/40">
-                <Cpu className="h-4 w-4 text-cyan-400" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h1 className="text-sm font-bold tracking-tight text-slate-100">
-                    Options Greeks Engine
-                  </h1>
-                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30">
-                    v1.0.3 · RUST · WASM
-                  </span>
+              <div className="flex items-center gap-2">
+                <div className="hidden h-8 w-8 items-center justify-center rounded-lg bg-cyan-500/15 ring-1 ring-cyan-500/40 sm:flex">
+                  <Cpu className="h-4 w-4 text-cyan-400" />
                 </div>
-                <p className="text-[11px] text-slate-400">
-                  Institutional Pricing, 1st–3rd Order Greeks &amp; Unthrottled Tick Analytics
-                </p>
+                <div>
+                  <div className="flex items-center gap-1.5 sm:gap-2">
+                    <h1 className="text-sm font-bold tracking-tight text-slate-100">
+                      Options Greeks Engine
+                    </h1>
+                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30">
+                      v1.0.4 · RUST · WASM
+                    </span>
+                  </div>
+                  <p className="hidden text-[11px] text-slate-400 sm:block">
+                    Institutional Pricing, 1st–3rd Order Greeks &amp; Unthrottled Tick Analytics
+                  </p>
+                </div>
               </div>
+            </div>
+
+            <div className="flex items-center gap-2 md:hidden">
+              <span className="mono rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-300">
+                {activeSymbol} ${spot.toFixed(2)}
+              </span>
+              <button
+                type="button"
+                aria-expanded={mobileControlsOpen}
+                aria-controls="greeks-controls-drawer"
+                onClick={() => setMobileControlsOpen((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-medium text-cyan-200"
+              >
+                {mobileControlsOpen ? 'Hide Controls' : 'Controls & Feed'}
+              </button>
             </div>
           </div>
 
           {/* Global Pricing Controls with Inline Micro-Labels & Tooltips */}
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div
+            id="greeks-controls-drawer"
+            className={`${mobileControlsOpen ? 'flex' : 'hidden'} md:flex flex-wrap items-center gap-2 text-xs`}
+          >
             <label
               title="Select underlying market option-chain snapshot and volatility skew profile"
               className="flex items-center gap-1.5 rounded border border-[#24324D] bg-[#0E1422] px-2 py-1"

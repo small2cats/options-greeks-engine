@@ -112,7 +112,7 @@ export const MARKET_PRESETS: MarketPreset[] = [
     symbol: 'SPY',
     name: 'SPDR S&P 500 ETF',
     badge: '0DTE + Multi-Expiry Skew',
-    spot: 584.5,
+    spot: 585.0,
     dividendYield: 0.0125,
     historicalVol: 0.148,
     defaultModel: 0, // BSM
@@ -121,7 +121,7 @@ export const MARKET_PRESETS: MarketPreset[] = [
     discreteDividends: [],
     contracts: buildChainContracts(
       'SPY',
-      584.5,
+      585.0,
       [570, 574, 577, 580, 582, 584, 585, 586, 588, 590, 593, 597],
       [
         { label: '0DTE (4h)', iso: '2026-12-06', days: 4 / 24, atmVol: 0.185, skewSlope: -0.65, smileCurvature: 2.2 },

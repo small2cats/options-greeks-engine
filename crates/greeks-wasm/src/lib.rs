@@ -358,14 +358,31 @@ pub fn compute_convergence_json(req_json: &str) -> Result<String, JsValue> {
     serde_json::to_string(&out).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+fn perf_now_ms() -> f64 {
+    if let Ok(perf) = js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("performance")) {
+        if perf.is_object() {
+            if let Ok(now_fn) = js_sys::Reflect::get(&perf, &JsValue::from_str("now")) {
+                if let Some(f) = now_fn.dyn_ref::<js_sys::Function>() {
+                    if let Ok(val) = f.call0(&perf) {
+                        if let Some(ms) = val.as_f64() {
+                            return ms;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    js_sys::Date::now()
+}
+
 #[wasm_bindgen]
 pub fn run_wasm_microbenchmark() -> Result<String, JsValue> {
-    let now = || js_sys::Date::now();
+    let now = perf_now_ms;
     let rate_p = FlatRateProvider::new(0.045);
     let q = OptionQuote {
         symbol: "BENCH".into(),
-        spot: 500.0,
-        strike: 505.0,
+        spot: 585.0,
+        strike: 590.0,
         time_to_expiry_years: 30.0 / 365.0,
         right: OptionRight::Call,
         market_price: 8.45,
@@ -403,10 +420,10 @@ pub fn run_wasm_microbenchmark() -> Result<String, JsValue> {
 
     let chain: Vec<OptionQuote> = (0..500)
         .map(|i| {
-            let k = 400.0 + i as f64 * 0.4;
+            let k = 485.0 + i as f64 * 0.4;
             OptionQuote {
                 symbol: "BENCH".into(),
-                spot: 500.0,
+                spot: 585.0,
                 strike: k,
                 time_to_expiry_years: 30.0 / 365.0,
                 right: if i % 2 == 0 {
@@ -422,8 +439,10 @@ pub fn run_wasm_microbenchmark() -> Result<String, JsValue> {
         .collect();
 
     let tc0 = now();
-    std::hint::black_box(compute_chain(&chain, &cfg_bsm, &rate_p));
-    let chain_500_bsm_ms = now() - tc0;
+    for _ in 0..20 {
+        std::hint::black_box(compute_chain(&chain, &cfg_bsm, &rate_p));
+    }
+    let chain_500_bsm_ms = (now() - tc0) / 20.0;
 
     let tc1 = now();
     std::hint::black_box(compute_chain(&chain, &cfg_lr, &rate_p));
@@ -436,12 +455,12 @@ pub fn run_wasm_microbenchmark() -> Result<String, JsValue> {
         DayCountConvention::Act365,
         MarkPricePolicy::Mid,
     );
-    let uid = book.register_underlying(500.0, 0.013, 0.18);
+    let uid = book.register_underlying(585.0, 0.013, 0.18);
     let mut cids = Vec::with_capacity(1000);
     for i in 0..1000 {
         cids.push(book.register_contract(
             uid,
-            400.0 + i as f64 * 0.2,
+            485.0 + i as f64 * 0.2,
             0.08,
             if i % 2 == 0 {
                 OptionRight::Call
@@ -454,16 +473,16 @@ pub fn run_wasm_microbenchmark() -> Result<String, JsValue> {
     let dummy = book.on_option_tick(cids[0], 9.9, 10.1, 10.0, 10.0, 10.0, 1);
     let mut evs = vec![dummy; 1000];
     let ts0 = now();
-    for s in 0..10 {
+    for s in 0..20 {
         book.on_underlying_tick(
             uid,
-            500.0 + s as f64 * 0.05,
+            585.0 + s as f64 * 0.05,
             s as u64 + 2,
             SpotTickMode::StickyVolFastReprice,
             &mut evs,
         );
     }
-    let sticky_stream_1000_us = ((now() - ts0) * 1000.0) / 10.0;
+    let sticky_stream_1000_us = ((now() - ts0) * 1000.0) / 20.0;
 
     serde_json::to_string(&WasmBenchmarkSummary {
         bsm_single_ns,

@@ -57,7 +57,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 12
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -66,7 +66,10 @@ jobs:
           cache: pnpm
           cache-dependency-path: apps/terminal/pnpm-lock.yaml
 
-      - name: Install and build apps/terminal
-        run: |
-          pnpm --dir apps/terminal install
-          pnpm --dir apps/terminal build
+      - name: Install terminal dependencies
+        working-directory: apps/terminal
+        run: pnpm install --frozen-lockfile
+
+      - name: Build apps/terminal
+        working-directory: apps/terminal
+        run: pnpm build

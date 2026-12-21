@@ -105,22 +105,24 @@ The browser/OpenFin workstation embeds `greeks-wasm` directly in-process—runni
 
 ## Measured Performance Summary
 
-Measured via `greeks-bench` on an 8-thread x86\_64 Linux host (`--release` with `lto = "thin"`, `codegen-units = 1`) instrumented with a custom `CountingAllocator` (`GlobalAlloc`) to verify heap behavior ([BENCHMARK_RESULTS.json](BENCHMARK_RESULTS.json) | [Full Benchmark Report](docs/PERFORMANCE_BENCHMARKS.md)):
+Measured via `greeks-bench` on an 8-thread x86\_64 Linux host (`11th Gen Intel i7-1165G7`, `rustc 1.100.1`, `--release`, `lto = "thin"`, `codegen-units = 1`) instrumented with `CountingAllocator` ([BENCHMARK_RESULTS.json](BENCHMARK_RESULTS.json) | [Full Benchmark Report](docs/PERFORMANCE_BENCHMARKS.md)):
 
-| Benchmark | Items / Iter | p50 Latency | p99 Latency | Throughput | Heap Allocs / Iter |
+| Benchmark | Items / Iter | Native p50 | Native Mean | Native p99 | Heap Allocs / Iter |
 | :--- | :---: | ---: | ---: | ---: | :---: |
-| `single_bsm_iv_and_11_greeks` | 1 | 833 ns | 1,427 ns | 1,116,648 contracts/s | **0 (0 B)** |
-| `single_bs2002_iv_and_11_greeks` | 1 | 299.48 µs | 437.67 µs | 3,304 contracts/s | **0 (0 B)** |
-| `single_lr_101_iv_and_11_greeks` | 1 | 233.47 µs | 777.53 µs | 2,776 contracts/s | **0 (0 B)** |
-| `single_crr_100_iv_and_11_greeks` | 1 | 236.79 µs | 726.15 µs | 3,530 contracts/s | **0 (0 B)** |
-| `single_crr_256_iv_and_11_greeks` | 1 | 1.53 ms | 3.25 ms | 583 contracts/s | **0 (0 B)** |
-| `chain_500_bsm_seq` | 500 | 521.12 µs | 571.08 µs | 963,769 contracts/s | **0 (0 B)** |
-| `chain_500_bsm_parallel` | 500 | 136.93 µs | 242.62 µs | 3,475,468 contracts/s | ~1.0 (Rayon/Vec) |
-| `chain_500_lr_101_parallel` | 500 | 42.64 ms | 51.68 ms | 11,515 contracts/s | ~1.0 (Rayon/Vec) |
-| `chain_500_crr_256_parallel` | 500 | 238.82 ms | 298.86 ms | 2,035 contracts/s | 1.0 (Rayon/Vec) |
-| `stream_option_tick_bsm_warm` | 1 | 692 ns | 1,203 ns | 1,341,670 ticks/s | **0 (0 B)** |
-| `stream_underlying_1000_sticky_reprice` | 1,000 | 185.40 µs | 300.41 µs | 5,048,492 reprices/s | **0 (0 B)** |
-| `stream_batch_100k_mixed_ticks` | 100,000 | 90.79 ms | 102.02 ms | 1,086,910 ticks/s | **0 (0 B)** |
+| `single_bsm_iv_and_11_greeks` | 1 | **263 ns** | 272.3 ns | 327 ns | **0 (0 B)** |
+| `single_bs2002_iv_and_11_greeks` | 1 | **102.37 µs** | 105.60 µs | 135.20 µs | **0 (0 B)** |
+| `single_lr_101_iv_and_11_greeks` | 1 | **83.33 µs** | 122.79 µs | 263.12 µs | **0 (0 B)** |
+| `single_crr_100_iv_and_11_greeks` | 1 | **89.76 µs** | 105.65 µs | 265.69 µs | **0 (0 B)** |
+| `single_crr_256_iv_and_11_greeks` | 1 | **470.37 µs** | 488.09 µs | 607.08 µs | **0 (0 B)** |
+| `chain_500_bsm_seq` | 500 | **177.68 µs** | 182.43 µs | 220.14 µs | **0 (0 B)** |
+| `chain_500_bsm_parallel` | 500 | **50.96 µs** | 53.47 µs | 87.78 µs | ~1.0 (Rayon/Vec) |
+| `chain_500_lr_101_parallel` | 500 | **16.33 ms** | 16.80 ms | 20.35 ms | ~1.0 (Rayon/Vec) |
+| `chain_500_crr_256_parallel` | 500 | **91.20 ms** | 92.19 ms | 105.14 ms | 1.0 (Rayon/Vec) |
+| `stream_option_tick_bsm_warm` | 1 | **281 ns** | 284.4 ns | 343 ns | **0 (0 B)** |
+| `stream_underlying_1000_sticky_reprice` | 1,000 | **64.35 µs** | 65.62 µs | 73.13 µs | **0 (0 B)** |
+| `stream_batch_100k_mixed_ticks` | 100,000 | **32.13 ms** | 32.31 ms | 34.37 ms | **0 (0 B)** |
+
+**1T Headless Chrome WASM (v1.0.4, incl. JS ↔ WASM JSON serialization, 31 chunks):** Single BSM IV + 11 Greeks `3.67 µs` p50 / `3.77 µs` mean; 500-contract BSM chain `930.00 µs` p50 / `926.13 µs` mean; warm option tick `2.07 µs` p50 / `2.15 µs` mean; 1,000-contract sticky reprice `1.26 ms` p50 / `1.31 ms` mean.
 
 Via Python `ctypes` FFI (`bindings/python/test_ffi.py`), a 500-contract batch with term-structure rates and discrete dividends solves in **0.49 ms**, and a 100,000-tick mixed `ChainBook` burst executes in **845.41 ms** (**118,286 ticks/sec**, **140,761 Greek events/sec**).
 
