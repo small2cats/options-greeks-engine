@@ -876,7 +876,7 @@ export const OptionChainDesk: React.FC<{
                 <button
                   type="button"
                   onClick={() => onFlipLeg?.(idx)}
-                  aria-label={`Flip side for ${l.symbol} ${l.strike} ${l.right === 0 ? 'Call' : 'Put'}`}
+                  aria-label={`${l.quantity > 0 ? `+${l.quantity}` : l.quantity} — Flip side for ${l.symbol} ${l.strike} ${l.right === 0 ? 'Call' : 'Put'}`}
                   title="Click to flip leg between Long (+) and Short (-)"
                   className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-semibold transition hover:bg-white/5 ${
                     l.quantity > 0 ? 'text-emerald-400' : 'text-rose-400'
@@ -1334,7 +1334,7 @@ export const CurvesAndDividendsView: React.FC<{
                       EXERCISE
                     </span>
                   ) : (
-                    <span className="text-slate-500">HOLD</span>
+                    <span className="text-slate-400">HOLD</span>
                   )}
                 </td>
               </tr>
